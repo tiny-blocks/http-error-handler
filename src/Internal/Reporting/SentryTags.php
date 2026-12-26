@@ -15,20 +15,7 @@ final readonly class SentryTags
         $exception = $error->exception;
         $declared = $exception instanceof ReportingContext ? $exception->reportingTags() : [];
 
-        $tags = [
-            'error_mapped' => $error->wasMapped() ? 'true' : 'false',
-            'status_code'  => (string)$error->status->value
-        ];
-
-        if (!is_null($error->mapped)) {
-            $tags['error_code'] = $error->mapped->code;
-        }
-
-        if (!is_null($error->correlationId)) {
-            $tags['correlation_id'] = $error->correlationId->toString();
-        }
-
-        foreach ([...$tags, ...$error->tags, ...$declared] as $key => $value) {
+        foreach ([...$error->tags, ...$declared] as $key => $value) {
             $scope->setTag(key: $key, value: $value);
         }
     }

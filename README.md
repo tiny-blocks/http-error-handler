@@ -490,7 +490,7 @@ final class CarrierUnavailable extends RuntimeException implements ReportingCont
 ```
 
 They are not in `ReportedError::$tags`, so a reporter of yours reads them from the exception. Trackers index each tag,
-so use stable names and values from a small set.
+so use stable names and values from a small set. In Sentry, [four names](#what-sentry-receives) belong to the library.
 
 #### ReportingTags
 
@@ -628,6 +628,9 @@ $reporter = SentryReporter::from(hub: SentrySdk::getCurrentHub(), filter: Report
 | `http`           | Context. The method and the path of the request, without the query.               |
 | Level            | `fatal`, `error`, `warning`, or `info`, from `CRITICAL` to `LOW`.                 |
 | Transaction      | The matched route, when it is known.                                              |
+
+The first four tags belong to the library. When it sends one of them, a tag of yours with the same name is not sent, and
+neither is a default tag of your hub.
 
 The arguments of the functions in a stack trace are never sent. With `initializedWith`, the body, the headers, the
 query, and the user of the request are not sent either. **With `from`, your hub decides that.**

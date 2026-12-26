@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace TinyBlocks\Http\ErrorHandler\Reporters;
 
 use Sentry\ClientBuilder;
+use Sentry\EventHint;
 use Sentry\SentrySdk;
 use Sentry\State\Hub;
 use Sentry\State\HubInterface;
 use Sentry\State\Scope;
 use TinyBlocks\Http\ErrorHandler\ErrorReporter;
+use TinyBlocks\Http\ErrorHandler\Internal\Reporting\SentryEvent;
 use TinyBlocks\Http\ErrorHandler\Internal\Reporting\SentryPrivacy;
 use TinyBlocks\Http\ErrorHandler\Internal\Reporting\SentryScope;
 use TinyBlocks\Http\ErrorHandler\ReportedError;
@@ -25,6 +27,10 @@ use TinyBlocks\Http\ErrorHandler\ReportingFilter;
  *
  * <p>In both ways, an event carries the stack frames of the exception and of its previous ones without the
  * arguments of the functions, whatever <code>zend.exception_ignore_args</code> says.</p>
+ *
+ * <p>The tags <code>error_code</code>, <code>status_code</code>, <code>error_mapped</code>, and
+ * <code>correlation_id</code> belong to this reporter. When it sends one of them, a tag of the application with
+ * the same name is dropped, whether it comes from the exception, from the request, or from the hub.</p>
  *
  * <p>The SDK is not a dependency of this library, so an application registering this reporter
  * declares <code>sentry/sentry</code> itself.</p>
@@ -96,7 +102,10 @@ final readonly class SentryReporter implements ErrorReporter
         $this->hub->withScope(callback: function (Scope $scope) use ($error): void {
             SentryScope::apply(error: $error, scope: $scope);
 
-            $this->hub->captureException(exception: $error->exception);
+            $this->hub->captureEvent(
+                event: SentryEvent::from(error: $error),
+                hint: EventHint::fromArray(hintData: ['exception' => $error->exception])
+            );
         });
     }
 }
