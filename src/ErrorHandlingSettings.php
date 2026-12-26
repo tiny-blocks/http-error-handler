@@ -21,8 +21,10 @@ final readonly class ErrorHandlingSettings
      * Creates an ErrorHandlingSettings from the given flags.
      *
      * @param bool $logErrors Whether to enable error logging when a logger is provided.
-     * @param bool $logErrorDetails Whether to include exception class, file, line, and trace in the log context.
+     * @param bool $logErrorDetails Whether to include file, line, and trace in the log context. The trace names the
+     *                              functions and never their arguments.
      * @param bool $displayErrorDetails Whether to include exception class, file, line, and trace in the response body.
+     *                                  The trace names the functions and never their arguments.
      * @return ErrorHandlingSettings The configured settings instance.
      */
     public static function from(

@@ -15,6 +15,8 @@ use TinyBlocks\Http\Code;
 use TinyBlocks\Http\ErrorHandler\Internal\DefaultErrorMiddlewareBuilder;
 use TinyBlocks\Http\ErrorHandler\Internal\ErrorLogger;
 use TinyBlocks\Http\ErrorHandler\Internal\ErrorOutcome;
+use TinyBlocks\Http\ErrorHandler\Internal\MessageRule;
+use TinyBlocks\Http\ErrorHandler\Internal\PriorityRule;
 use TinyBlocks\Http\ErrorHandler\Internal\Reporting\CompositeErrorReporter;
 use TinyBlocks\Http\ErrorHandler\Internal\ResolvedRoute;
 use TinyBlocks\Http\ErrorHandler\Reporters\SilentErrorReporter;
@@ -23,6 +25,9 @@ use TinyBlocks\Http\ErrorHandler\Reporters\SilentErrorReporter;
  * PSR-15 middleware that captures exceptions thrown downstream, delegates to a consumer-provided
  * {@see ExceptionMapping}, and produces a structured JSON error response. Unmapped exceptions either
  * fall back to a 500 response or rethrow, depending on the builder configuration.
+ *
+ * <p>Handling never throws. A rule that throws, a logger that throws, and a body that cannot be encoded all
+ * end in an error response, and the exception the handler threw is still logged and reported.</p>
  */
 final readonly class ErrorMiddleware implements MiddlewareInterface
 {
@@ -55,12 +60,13 @@ final readonly class ErrorMiddleware implements MiddlewareInterface
         ErrorReporter $reporter = new SilentErrorReporter()
     ): ErrorMiddleware {
         $errorOutcome = new ErrorOutcome(
-            message: $message,
+            message: new MessageRule(resolver: $message),
             mappings: $mappings,
-            priority: $priority,
+            priority: new PriorityRule(resolver: $priority),
             settings: $settings,
-            errorLogger: ErrorLogger::from(logger: $logger, settings: $settings),
-            errorReporter: CompositeErrorReporter::create()->with(reporter: $reporter),
+            errorReporter: CompositeErrorReporter::create()
+                ->with(reporter: ErrorLogger::from(logger: $logger, settings: $settings))
+                ->with(reporter: $reporter),
             fallbackOnUnmapped: $fallbackOnUnmapped
         );
 

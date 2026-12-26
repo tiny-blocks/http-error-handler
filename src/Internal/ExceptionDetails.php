@@ -14,12 +14,12 @@ final readonly class ExceptionDetails
 
     public static function withTraceLines(Throwable $exception): ExceptionDetails
     {
-        return new ExceptionDetails(trace: explode("\n", $exception->getTraceAsString()), exception: $exception);
+        return new ExceptionDetails(trace: StackTrace::of(exception: $exception)->toLines(), exception: $exception);
     }
 
     public static function withInlineTrace(Throwable $exception): ExceptionDetails
     {
-        return new ExceptionDetails(trace: $exception->getTraceAsString(), exception: $exception);
+        return new ExceptionDetails(trace: StackTrace::of(exception: $exception)->toString(), exception: $exception);
     }
 
     public function toArray(): array

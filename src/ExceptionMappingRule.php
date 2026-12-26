@@ -53,6 +53,10 @@ final readonly class ExceptionMappingRule
      * <p>The closure parameter may be typed more specifically than {@see Throwable} when the
      * matcher guarantees the runtime type before the closure is invoked.</p>
      *
+     * <p>When the closure throws, the middleware answers with the generic 500, and the matched exception and
+     * the failure of the closure are both logged and reported. A closure that throws the matched exception itself
+     * declines it, and the middleware treats it as an unmapped one.</p>
+     *
      * @param Closure(Throwable): MappedError $resolver The closure to invoke with the matched exception.
      * @return ExceptionMappingTable The table with the new rule appended.
      */
