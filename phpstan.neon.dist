@@ -19,7 +19,7 @@ parameters:
           path: src/Internal/Reporting/SentryTags.php
         # Header values reach the response untyped; root cause is the same as the MappedError entry above.
         - identifier: argument.type
-          path: src/Internal/Response/MappedResponse.php
+          path: src/Internal/Response/RenderedResponse.php
         # Iteration over the constructor-typed array of entries; root cause is the same as above.
         - identifier: method.nonObject
           path: src/ExceptionMappingTable.php
@@ -38,6 +38,21 @@ parameters:
         # Header map arrives from the MappedError constructor; PHPDoc is prohibited inside src/Internal/.
         - identifier: missingType.iterableValue
           path: src/Internal/Response/ResponseHeaders.php
+        # Assembled log context; PHPDoc is prohibited inside src/Internal/.
+        - identifier: missingType.iterableValue
+          path: src/Internal/LogContext.php
+        # Assembled list of previous exceptions; PHPDoc is prohibited inside src/Internal/.
+        - identifier: missingType.iterableValue
+          path: src/Internal/PreviousExceptions.php
+        # Trace lines built from the frames PHP returns; PHPDoc is prohibited inside src/Internal/.
+        - identifier: missingType.iterableValue
+          path: src/Internal/StackTrace.php
+        # The lines reach implode untyped; root cause is the same as above.
+        - identifier: argument.type
+          path: src/Internal/StackTrace.php
+        # Body entries come from the exception; PHPDoc is prohibited inside src/Internal/.
+        - identifier: missingType.iterableValue
+          path: src/Internal/Response/FallbackResponse.php
         # Internal matcher accepts a list of class-strings; PHPDoc is prohibited inside src/Internal/.
         - identifier: missingType.iterableValue
           path: src/Internal/Mapping/AnyExactClassMatcher.php
@@ -50,6 +65,9 @@ parameters:
         # Header maps the data providers feed to the tests; PHPDoc is prohibited inside tests/.
         - identifier: missingType.iterableValue
           path: tests/Unit/MappedErrorTest.php
+        # Values the data providers feed to the tests; PHPDoc is prohibited inside tests/.
+        - identifier: missingType.iterableValue
+          path: tests/Unit/ErrorBodyTest.php
         # The replayed map cannot be narrowed without the constructor tag; root cause is the same as above.
         - identifier: return.type
           path: tests/Unit/ContextualException.php
@@ -59,4 +77,7 @@ parameters:
         # Same root cause as the offset access entry: assertArrayHasKey/NotHasKey receive mixed from json_decode.
         - identifier: argument.type
           path: tests/Unit/ErrorMiddlewareTest.php
+        # json_decode yields mixed in the assertions on the trace of the body; PHPDoc is prohibited inside tests/.
+        - identifier: offsetAccess.nonOffsetAccessible
+          path: tests/Unit/StackTraceTest.php
     reportUnmatchedIgnoredErrors: true

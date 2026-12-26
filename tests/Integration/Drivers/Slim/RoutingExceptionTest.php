@@ -49,7 +49,9 @@ final class RoutingExceptionTest extends TestCase
 
         /** @And a handler that throws the routing exception Slim raises for it */
         $handler = $this->createStub(RequestHandlerInterface::class);
-        $handler->method('handle')->willThrowException(new HttpMethodNotAllowedException($request));
+        $handler->method('handle')->willThrowException(
+            new HttpMethodNotAllowedException($request)->setAllowedMethods(['GET', 'POST'])
+        );
 
         /** @And a middleware that maps none of the framework exceptions */
         $middleware = ErrorMiddleware::create()
@@ -61,6 +63,9 @@ final class RoutingExceptionTest extends TestCase
 
         /** @Then the caller receives the method not allowed status instead of an internal error */
         self::assertSame(Code::METHOD_NOT_ALLOWED->value, $actual->getStatusCode());
+
+        /** @And the methods the route does support */
+        self::assertSame('GET, POST', $actual->getHeaderLine('Allow'));
 
         /** @And the body follows the standard error envelope */
         self::assertJsonStringEqualsJsonString(

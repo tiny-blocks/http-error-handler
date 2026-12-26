@@ -23,6 +23,9 @@ use TinyBlocks\Http\ErrorHandler\ReportingFilter;
  * one, so an application registering it writes no SDK code at all. {@see SentryReporter::from()}
  * takes a hub the application already holds, and touches no global state.</p>
  *
+ * <p>In both ways, an event carries the stack frames of the exception and of its previous ones without the
+ * arguments of the functions, whatever <code>zend.exception_ignore_args</code> says.</p>
+ *
  * <p>The SDK is not a dependency of this library, so an application registering this reporter
  * declares <code>sentry/sentry</code> itself.</p>
  */
@@ -58,7 +61,8 @@ final readonly class SentryReporter implements ErrorReporter
      *
      * <p>The request never reaches the project. The SDK reads no body, and the request and the user
      * it gathers on its own are dropped before sending, so a password in a login body, an
-     * authorization header or a query string never leaves the process.</p>
+     * authorization header or a query string never leaves the process. The arguments of the functions in the
+     * stack frames are dropped as well, also for what the SDK captures outside this reporter.</p>
      *
      * @param string $dsn The DSN of the Sentry project, empty to leave the SDK disabled.
      * @param string $release The version the deploy reports, as <code>package@version</code>.

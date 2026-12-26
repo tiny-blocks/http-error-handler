@@ -8,12 +8,18 @@
     + [Declaring a mapping](#declaring-a-mapping)
     + [Composing multiple mappings](#composing-multiple-mappings)
     + [Resolving the response from the exception](#resolving-the-response-from-the-exception)
+    + [Adding details to the body](#adding-details-to-the-body)
     + [Unmapped exceptions that carry their own status](#unmapped-exceptions-that-carry-their-own-status)
+    + [Rewriting the message the client reads](#rewriting-the-message-the-client-reads)
     + [Logging and displaying error details](#logging-and-displaying-error-details)
+    + [When a rule throws](#when-a-rule-throws)
     + [Disabling the fallback for unmapped exceptions](#disabling-the-fallback-for-unmapped-exceptions)
     + [Reporting errors to an external provider](#reporting-errors-to-an-external-provider)
+    + [Supplementing an error from where it was raised](#supplementing-an-error-from-where-it-was-raised)
+    + [Tagging an error from the request](#tagging-an-error-from-the-request)
     + [Reporting errors to Sentry](#reporting-errors-to-sentry)
     + [Naming the route a request matched](#naming-the-route-a-request-matched)
+    + [What the library throws](#what-the-library-throws)
 * [License](#license)
 * [Contributing](#contributing)
 
@@ -60,9 +66,6 @@ cover the common cases.
 
 declare(strict_types=1);
 
-use DomainException;
-use InvalidArgumentException;
-use RuntimeException;
 use TinyBlocks\Http\ErrorHandler\ExceptionMapping;
 use TinyBlocks\Http\ErrorHandler\ExceptionMappingTable;
 
@@ -130,8 +133,6 @@ exception carries fields that should be exposed to the client). The closure rece
 
 declare(strict_types=1);
 
-use RuntimeException;
-use Throwable;
 use TinyBlocks\Http\ErrorHandler\ExceptionMapping;
 use TinyBlocks\Http\ErrorHandler\ExceptionMappingTable;
 use TinyBlocks\Http\ErrorHandler\MappedError;
@@ -152,6 +153,50 @@ final readonly class GatewayExceptionMapping implements ExceptionMapping
     }
 }
 ```
+
+### Adding details to the body
+
+The body holds a code and a message. `withDetails` adds what a client needs beyond them, such as the fields that failed
+validation. A `MappedError` without details keeps the body as it was.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use TinyBlocks\Http\ErrorHandler\ExceptionMapping;
+use TinyBlocks\Http\ErrorHandler\ExceptionMappingTable;
+use TinyBlocks\Http\ErrorHandler\MappedError;
+
+final class UserIsInvalid extends DomainException
+{
+    public function __construct(public readonly array $errors)
+    {
+        parent::__construct(message: 'The user is not valid.');
+    }
+}
+
+final readonly class UserExceptionMapping implements ExceptionMapping
+{
+    public function mappings(): ExceptionMappingTable
+    {
+        return ExceptionMappingTable::create()
+            ->when(exceptionClass: UserIsInvalid::class)
+            ->resolvesWith(
+                resolver: static fn(UserIsInvalid $exception): MappedError => new MappedError(
+                    code: 'USER_IS_INVALID',
+                    status: 422,
+                    message: $exception->getMessage()
+                )->withDetails(details: ['errors' => $exception->errors])
+            );
+    }
+}
+
+# new UserIsInvalid(errors: ['email' => 'The address has no domain.']) is answered with 422
+# {"code":"USER_IS_INVALID","message":"The user is not valid.","errors":{"email":"The address has no domain."}}
+```
+
+The code and the message always win, so an entry of the details named `code` or `message` is not written.
 
 ### Unmapped exceptions that carry their own status
 
@@ -182,6 +227,12 @@ $middleware = ErrorMiddleware::create()
 # A request for a path with no route reaches the middleware as HttpNotFoundException, whose code is 404.
 # The response is 404 {"code":"NOT_FOUND","message":"Not Found."} instead of a 500.
 ```
+
+A `405` carries the `Allow` header when the exception offers the methods through `getAllowedMethods()`, as the one of
+Slim does. The same happens for a rule that maps such an exception to `405` and declares no `Allow` of its own.
+
+The exceptions of an HTTP client often carry the status of the upstream answer as their code. An unmapped one with a
+`401` tells your caller that they are not authenticated, when it is your credential that expired. Map these exceptions.
 
 An unmapped exception carrying a 5xx code, or a code that is not an HTTP status at all (a driver error number, for
 example), stays a generic 500. Only client errors are adopted, because a server-side failure the consumer did not map is
@@ -258,6 +309,46 @@ $middleware = ErrorMiddleware::create()
     ))
     ->build();
 ```
+
+Every entry says what failed, what was answered, and where.
+
+| Key                     | Value                                                             |
+|-------------------------|-------------------------------------------------------------------|
+| `message`               | Message of the exception                                          |
+| `exception`             | Class of the exception                                            |
+| `status`                | Status of the response                                            |
+| `code`                  | Error code of the response                                        |
+| `method`                | Method of the request                                             |
+| `path`                  | Path of the request, the query string discarded                   |
+| `previous`              | Previous exceptions, the nearest first, absent when there is none |
+| `file`, `line`, `trace` | Where the exception was raised, present with `logErrorDetails`    |
+| `correlation_id`        | Identifier the request carries, absent when it carries none       |
+
+Each previous exception has its own `message` and `exception`, and its `file` and `line` with `logErrorDetails`.
+
+A trace names the functions and never their arguments, in the log and in the response, whatever
+`zend.exception_ignore_args` says. A password passed to a function is not written. The message of an exception is
+written as it is, so keep secrets out of it.
+
+### When a rule throws
+
+The closures of `resolvesWith`, `withMessage` and `withPriority` are application code, and they can throw while an
+exception is being handled. The middleware answers anyway, and it loses neither failure.
+
+| What throws                                            | What is answered                                                  |
+|--------------------------------------------------------|-------------------------------------------------------------------|
+| A mapping                                              | The generic `500`, whatever code the exception carries            |
+| The rule of `withMessage`                              | The same response, with the message of the payload                |
+| The rule of `withPriority`, or a `PrioritizedError`    | The same response, reported with the default priority             |
+| A detail that cannot be encoded as JSON, such as `INF` | The same response, with only the code and the message in the body |
+| The logger, or a reporter                              | The same response, and the failure is discarded                   |
+
+The original exception is logged and reported first. Except in the last case, the failure follows on its own, as an
+unmapped error with status `500` and priority `CRITICAL`, so the default filter of a reporter lets it through. With
+neither a log nor a reporter configured, both failures are silent.
+
+A closure of `resolvesWith` that throws the very exception it received has not failed. It declines the exception, which
+is then handled as an unmapped one.
 
 ### Disabling the fallback for unmapped exceptions
 
@@ -495,9 +586,13 @@ Nothing about the request reaches the project. The SDK is told never to read a b
 gathers on its own are dropped before sending, so a password in a login body, an authorization header or a query string
 never leaves the process. The method and the path an event needs travel in the `http` context described below.
 
+The stack frames of the exception, and of every previous one, are sent without the arguments of the functions, whatever
+`zend.exception_ignore_args` says. That also covers what the SDK captures outside this reporter.
+
 The second takes a hub the application already holds, for an application that boots the SDK itself because it needs a
 sample rate, a transport, or an integration this reporter does not configure. It touches no global state, and what
-that hub sends, the request and the user included, is the application's to decide.
+that hub sends, the request and the user included, is the application's to decide. The arguments of the stack frames are
+the exception: they are dropped from every event this reporter captures.
 
 ```php
 $middleware = ErrorMiddleware::create()
@@ -592,7 +687,8 @@ response fail while it is being built.
 
 A rule closed with `mapsTo` builds its `MappedError` while the table is being declared, so a wrong status or a malformed
 header fails at boot rather than on the first request that would have returned it. A rule closed with
-`resolvesWith` builds one when the exception is caught, so the same two checks run then.
+`resolvesWith` builds one when the exception is caught, so the same two checks run then, and a rule that fails them is
+handled as in [When a rule throws](#when-a-rule-throws).
 
 ## License
 

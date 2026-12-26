@@ -15,6 +15,8 @@ use TinyBlocks\Http\ErrorHandler\Internal\Response\ResponseHeaders;
  */
 final readonly class MappedError
 {
+    public array $details;
+
     public function __construct(
         public string $code,
         public int $status,
@@ -34,5 +36,23 @@ final readonly class MappedError
 
             throw new HttpHeaderMalformed(message: sprintf($template, $malformed));
         }
+
+        $this->details = [];
+    }
+
+    /**
+     * Returns a copy of the MappedError with the details replaced.
+     *
+     * <p>The details are written in the response body next to the code and the message, for what a client
+     * needs beyond them, such as the fields that failed validation. An entry named <code>code</code> or
+     * <code>message</code> is not written. When a value cannot be encoded as JSON, the response is answered
+     * without the details, and the failure is logged and reported.</p>
+     *
+     * @param array<string, mixed> $details The entries to add to the body, keyed by name.
+     * @return MappedError The MappedError carrying the details.
+     */
+    public function withDetails(array $details): MappedError
+    {
+        return clone($this, ['details' => $details]);
     }
 }

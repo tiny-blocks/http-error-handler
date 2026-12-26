@@ -15,6 +15,8 @@ final readonly class SentryScope
         $scope->setLevel(level: SentrySeverity::from(priority: $error->priority));
         $scope->setContext(name: 'http', value: ['method' => $error->method, 'path' => $error->path]);
 
+        $scope->addEventProcessor(eventProcessor: SentryStackTraces::withoutArguments(...));
+
         SentryTags::applyTo(error: $error, scope: $scope);
 
         if (!is_null($error->route)) {

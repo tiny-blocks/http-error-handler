@@ -279,7 +279,7 @@ final class ErrorMiddlewareTest extends TestCase
                 self::callback(function (array $context) use ($exceptionMessage): bool {
                     return $context['message'] === $exceptionMessage
                         && isset($context['correlation_id'])
-                        && !isset($context['exception']);
+                        && !isset($context['trace']);
                 })
             );
 
@@ -550,7 +550,7 @@ final class ErrorMiddlewareTest extends TestCase
                 'error',
                 self::callback(function (array $context) use ($exceptionMessage): bool {
                     return $context['message'] === $exceptionMessage
-                        && !isset($context['exception']);
+                        && !isset($context['trace']);
                 })
             );
 

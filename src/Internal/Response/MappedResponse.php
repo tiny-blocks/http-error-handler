@@ -4,11 +4,9 @@ declare(strict_types=1);
 
 namespace TinyBlocks\Http\ErrorHandler\Internal\Response;
 
-use Psr\Http\Message\ResponseInterface;
 use TinyBlocks\Http\Code;
 use TinyBlocks\Http\ErrorHandler\ErrorPayload;
 use TinyBlocks\Http\ErrorHandler\MappedError;
-use TinyBlocks\Http\Server\Response;
 
 final readonly class MappedResponse implements ErrorResponse
 {
@@ -16,9 +14,24 @@ final readonly class MappedResponse implements ErrorResponse
     {
     }
 
-    public static function from(MappedError $mapped): MappedResponse
+    public static function tryFrom(?MappedError $mapped): ?MappedResponse
     {
-        return new MappedResponse(mapped: $mapped);
+        return is_null($mapped) ? null : new MappedResponse(mapped: $mapped);
+    }
+
+    public function mapped(): MappedError
+    {
+        return $this->mapped;
+    }
+
+    public function details(): array
+    {
+        return $this->mapped->details;
+    }
+
+    public function headers(): array
+    {
+        return $this->mapped->headers;
     }
 
     public function payload(): ErrorPayload
@@ -29,18 +42,5 @@ final readonly class MappedResponse implements ErrorResponse
             message: $this->mapped->message,
             wasMapped: true
         );
-    }
-
-    public function toResponse(string $message): ResponseInterface
-    {
-        $payload = $this->payload();
-
-        $response = Response::from(body: ['code' => $payload->code, 'message' => $message], code: $payload->status);
-
-        foreach ($this->mapped->headers as $name => $value) {
-            $response = $response->withHeader($name, $value);
-        }
-
-        return $response;
     }
 }

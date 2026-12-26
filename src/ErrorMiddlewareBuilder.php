@@ -27,6 +27,8 @@ interface ErrorMiddlewareBuilder
     /**
      * Returns a builder configured with the given logger.
      *
+     * <p>A failure thrown by the logger is discarded, so it can never affect the response.</p>
+     *
      * @param LoggerInterface|null $logger The logger to use for error logging, or <code>null</code> to disable logging.
      * @return ErrorMiddlewareBuilder The configured builder.
      */
@@ -45,7 +47,8 @@ interface ErrorMiddlewareBuilder
      *
      * <p>Without this rule the response answers what the mapping or the fallback already said. An
      * application that speaks to people replaces it, and decides from the resolved code and the request,
-     * so the message is settled once and never parsed back out of a rendered body.</p>
+     * so the message is settled once and never parsed back out of a rendered body. When the rule throws, the
+     * response answers with the message of the payload, and the failure is logged and reported.</p>
      *
      * @param Closure(ErrorPayload, ServerRequestInterface): string $resolver The rule naming the message to answer
      *                                                                       with.
@@ -65,7 +68,8 @@ interface ErrorMiddlewareBuilder
      * Registers the rule that derives a priority from the status the middleware resolved.
      *
      * <p>The default is {@see ReportingPriority::from}, which every consumer is free to replace. What an
-     * exception declares through {@see PrioritizedError} still wins over whatever this rule answers.</p>
+     * exception declares through {@see PrioritizedError} still wins over whatever this rule answers. When
+     * either one throws, the default is applied, and the failure is logged and reported.</p>
      *
      * @param Closure(?MappedError, Code): ReportingPriority $resolver The rule naming the priority an error
      *                                                              justifies.

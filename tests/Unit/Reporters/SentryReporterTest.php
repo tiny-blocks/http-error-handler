@@ -12,10 +12,14 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use RuntimeException;
 use Sentry\Event;
+use Sentry\ExceptionDataBag;
+use Sentry\Frame;
 use Sentry\SentrySdk;
 use Sentry\Severity;
+use Sentry\Stacktrace;
 use Sentry\UserDataBag;
 use Test\TinyBlocks\Http\ErrorHandler\Unit\ContextualException;
+use Test\TinyBlocks\Http\ErrorHandler\Unit\LoginHandler;
 use Test\TinyBlocks\Http\ErrorHandler\Unit\PrioritizedException;
 use Test\TinyBlocks\Http\ErrorHandler\Unit\RecordingSentry;
 use Test\TinyBlocks\Http\ErrorHandler\Unit\RoutingHandler;
@@ -42,6 +46,16 @@ final class SentryReporterTest extends TestCase
             release: '',
             environment: 'local'
         );
+    }
+
+    protected function setUp(): void
+    {
+        ini_set('zend.exception_ignore_args', '0');
+    }
+
+    protected function tearDown(): void
+    {
+        ini_restore('zend.exception_ignore_args');
     }
 
     public function testReportWhenServerErrorThenEventReachesSentry(): void
@@ -149,6 +163,45 @@ final class SentryReporterTest extends TestCase
         self::assertSame('POST', $sentry->sent->getContexts()['http']['method']);
         self::assertSame('/v1/orders', $sentry->sent->getContexts()['http']['path']);
         self::assertArrayNotHasKey('path', $sentry->sent->getTags());
+    }
+
+    public function testInitializedWithWhenFramesCarryArgumentsThenNoneIsSent(): void
+    {
+        /** @Given a reporter built from the deployment values */
+        SentryReporter::initializedWith(
+            dsn: 'https://examplePublicKey@o0.ingest.sentry.io/1',
+            release: 'client-gateway@1.0.0',
+            environment: 'development'
+        );
+
+        /** @And a frame holding the argument of a login */
+        $raised = new Frame(functionName: 'login', file: 'Login.php', line: 9, vars: ['password' => 'hunter2']);
+
+        /** @And another one the SDK gathers for the event itself */
+        $gathered = new Frame(functionName: 'capture', file: 'Kernel.php', line: 3, vars: ['password' => 'hunter2']);
+
+        /** @And the event of a fatal error, whose message prints the trace */
+        $event = Event::createEvent()
+            ->setStacktrace(stacktrace: new Stacktrace(frames: [$gathered]))
+            ->setExceptions(exceptions: [
+                new ExceptionDataBag(
+                    exception: new Exception(
+                        "Uncaught Refused: No.\nStack trace:\n#0 Login.php(9): login('hunter2')\n#1 {main}\n  thrown"
+                    ),
+                    stacktrace: new Stacktrace(frames: [$raised])
+                )
+            ]);
+
+        /** @When the SDK runs the hook it calls before sending */
+        $options = SentrySdk::getCurrentHub()->getClient()?->getOptions();
+        self::assertNotNull($options);
+        $sent = ($options->getBeforeSendCallback())($event, null);
+
+        /** @Then no frame holds an argument, and neither does the message */
+        self::assertNotNull($sent);
+        self::assertSame([], $raised->getVars());
+        self::assertSame([], $gathered->getVars());
+        self::assertSame("Uncaught Refused: No.\n  thrown", $sent->getExceptions()[0]->getValue());
     }
 
     public function testReportWhenMappedServerErrorThenTagsCarryTheMappedCode(): void
@@ -625,6 +678,36 @@ final class SentryReporterTest extends TestCase
         /** @Then the gap in the mapping table surfaces even though the status is a 4xx */
         self::assertNotNull($sentry->sent);
         self::assertSame('404', $sentry->sent->getTags()['status_code']);
+    }
+
+    public function testReportWhenPhpCollectsArgumentsThenNoFrameOfTheChainCarriesThem(): void
+    {
+        /** @Given a request */
+        $request = new ServerRequest('POST', '/v1/sessions');
+
+        /** @And a Sentry transport recording whatever the hub sends */
+        $sentry = new RecordingSentry();
+
+        /** @And a middleware reporting to a hub the application holds */
+        $middleware = ErrorMiddleware::create()
+            ->withMapping(mapping: new UnmappedExceptions())
+            ->withReporter(reporter: SentryReporter::from(hub: $sentry->hub()))
+            ->build();
+
+        /** @When the middleware handles a login that fails with the password in two chained exceptions */
+        $middleware->process($request, new LoginHandler(password: 'hunter2'));
+
+        /** @Then both exceptions are sent */
+        $exceptions = ($sentry->sent?->getExceptions() ?? []);
+        self::assertCount(2, $exceptions);
+
+        /** @And no frame of either carries an argument */
+        $frames = array_merge(...array_map(
+            static fn(ExceptionDataBag $exception): array => ($exception->getStacktrace()?->getFrames() ?? []),
+            $exceptions
+        ));
+        self::assertNotEmpty($frames);
+        self::assertSame([], array_filter(array_map(static fn(Frame $frame): array => $frame->getVars(), $frames)));
     }
 
     public function testReportWhenExceptionCarriesNoContextThenNothingIsAddedToTheEvent(): void

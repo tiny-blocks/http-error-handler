@@ -13,7 +13,8 @@ use Sentry\Event;
  * string, the headers, and the body a login or a sign up carries. It also carries whatever user the
  * application set. None of that is an error, and all of it can be personal data, so both leave the
  * event before it is sent. The method and the path an event needs travel in the <code>http</code>
- * context, which {@see SentryScope} writes.</p>
+ * context, which {@see SentryScope} writes. The arguments of the stack frames leave with them, because
+ * the hook also runs for what the SDK captures outside the reporter.</p>
  */
 final readonly class SentryPrivacy
 {
@@ -22,6 +23,6 @@ final readonly class SentryPrivacy
         $event->setUser(user: null);
         $event->setRequest(request: []);
 
-        return $event;
+        return SentryStackTraces::withoutArguments(event: $event);
     }
 }

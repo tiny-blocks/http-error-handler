@@ -16,6 +16,9 @@ use TinyBlocks\Http\CorrelationId\CorrelationId;
  * reclassifies the error, and the correlation identifier is the one the request carries, so a
  * reporter never learns where it is stored.</p>
  *
+ * <p>A rule that throws while the middleware handles an exception is reported too, right after the exception
+ * and on its own, as an unmapped error with status 500 and priority {@see ReportingPriority::CRITICAL}.</p>
+ *
  * <p>The path is high cardinality and must never become a metric label. Its query string is dropped
  * on purpose, because it routinely carries credentials and personal data. The route is the one
  * request dimension safe as a label, low cardinality by contract, and the remaining safe dimensions
