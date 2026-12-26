@@ -5,28 +5,52 @@
 * [Overview](#overview)
 * [Installation](#installation)
 * [How to use](#how-to-use)
-    + [Mapping exceptions](#mapping-exceptions)
-    + [Building the response from the exception](#building-the-response-from-the-exception)
-    + [Unmapped exceptions](#unmapped-exceptions)
-    + [Rewriting the message](#rewriting-the-message)
-    + [Logging errors](#logging-errors)
-    + [Reporting errors](#reporting-errors)
-        - [Tags](#tags)
-        - [Priority](#priority)
-    + [Reporting to Sentry](#reporting-to-sentry)
-    + [Naming the matched route](#naming-the-matched-route)
-    + [When a rule throws](#when-a-rule-throws)
-    + [Configuration errors](#configuration-errors)
+    + [Registering](#registering)
+        - [Pipeline order](#pipeline-order)
+    + [Mapping](#mapping)
+        - [when, whenAny, and whenSubclassOf](#when-whenany-and-whensubclassof)
+        - [mapsTo](#mapsto)
+        - [resolvesWith](#resolveswith)
+        - [withDetails](#withdetails)
+        - [mapTo](#mapto)
+        - [mergedWith](#mergedwith)
+    + [Configuring](#configuring)
+        - [withMapping and withMappings](#withmapping-and-withmappings)
+        - [withMessage](#withmessage)
+        - [withLogger](#withlogger)
+        - [withSettings](#withsettings)
+        - [withReporter](#withreporter)
+        - [withPriority](#withpriority)
+        - [withFallbackOnUnmapped](#withfallbackonunmapped)
+    + [Answering](#answering)
+        - [Unmapped exceptions](#unmapped-exceptions)
+        - [When a rule throws](#when-a-rule-throws)
+    + [Logging](#logging)
+        - [Levels](#levels)
+        - [Fields](#fields)
+        - [Sensitive data](#sensitive-data)
+        - [Correlation identifier](#correlation-identifier)
+    + [Reporting](#reporting)
+        - [ErrorReporter](#errorreporter)
+        - [ReportedError](#reportederror)
+        - [ReportingFilter](#reportingfilter)
+        - [ReportingContext](#reportingcontext)
+        - [ReportingTags](#reportingtags)
+        - [ReportingPriority](#reportingpriority)
+        - [RouteMiddleware](#routemiddleware)
+    + [Sentry](#sentry)
+        - [initializedWith](#initializedwith)
+        - [from](#from)
+        - [What Sentry receives](#what-sentry-receives)
 * [License](#license)
 * [Contributing](#contributing)
 
 ## Overview
 
 A PSR-15 middleware that catches the exceptions of an HTTP application and answers with a JSON error. You declare which
-exception becomes which code, status, and message, and the middleware logs and reports it.
+exception becomes which code, status, and message.
 
-It works with any PSR-15 framework. Log entries and reports carry the correlation identifier of the request when
-[tiny-blocks/http-correlation-id](https://github.com/tiny-blocks/http-correlation-id) is registered above it.
+It can also log each error and report it to an error tracker. A reporter for Sentry comes with the library.
 
 ## Installation
 
@@ -36,12 +60,8 @@ composer require tiny-blocks/http-error-handler
 
 ## How to use
 
-The examples use the messages of `guzzlehttp/psr7`. Any PSR-7 implementation works.
-
-### Mapping exceptions
-
-Implement `ExceptionMapping` with your rules, and register the middleware outside the router, so it also catches the
-exceptions of the routing.
+Implement `ExceptionMapping` with your rules, and build `ErrorMiddleware` with it. This example calls the middleware
+directly, as a framework does.
 
 ```php
 <?php
@@ -76,39 +96,104 @@ $handler = new class implements RequestHandlerInterface {
     }
 };
 
-$middleware = ErrorMiddleware::create()
-    ->withMapping(mapping: new OrderExceptionMapping())
-    ->build();
+$middleware = ErrorMiddleware::create()->withMapping(mapping: new OrderExceptionMapping())->build();
 
 $response = $middleware->process(new ServerRequest('GET', '/orders/42'), $handler);
 
-$response->getStatusCode(); # 404
-echo $response->getBody();  # {"code":"ORDER_NOT_FOUND","message":"The order does not exist."}
+echo $response->getStatusCode(); # 404
+echo $response->getBody();       # {"code":"ORDER_NOT_FOUND","message":"The order does not exist."}
 ```
 
-The rules are evaluated in the order declared, and the first match wins.
+The examples use the messages of `guzzlehttp/psr7`. Any PSR-7 implementation works. The short examples below use the
+same imports, and the other classes they name are in the same namespace, `TinyBlocks\Http\ErrorHandler`.
 
-| Method           | Matches                                      |
-|------------------|----------------------------------------------|
-| `when`           | Exactly the class given, not its subclasses. |
-| `whenAny`        | Exactly one of the classes in a list.        |
-| `whenSubclassOf` | The class given and every subclass.          |
-| `mapsTo`         | Closes the rule with a fixed answer.         |
-| `resolvesWith`   | Closes the rule with a closure.              |
+### Registering
 
-`mapsTo` also takes `headers`, such as `['Retry-After' => '30']`. When several modules own a mapping, pass them to
-`withMappings`, which evaluates them in the order given.
+#### Pipeline order
 
-### Building the response from the exception
+The position of the middleware decides what it catches. In Slim, the last middleware added runs first:
 
-`resolvesWith` receives the exception and returns a `MappedError`. `withDetails` adds entries to the body, next to the
-code and the message.
+```php
+$application->add($errorMiddleware);
+$application->add($logMiddleware);
+$application->add($correlationIdMiddleware); # Runs first.
+```
+
+| Other middleware                                | Runs                                                        |
+|-------------------------------------------------|-------------------------------------------------------------|
+| `CorrelationIdMiddleware`                       | Before this one, so logs and reports have the identifier.   |
+| One that logs requests, such as `LogMiddleware` | Before this one, so it logs the error response.             |
+| The routing of the framework                    | After this one, so an unknown path is answered as an error. |
+| [RouteMiddleware](#routemiddleware)             | After the routing, where the matched route is known.        |
+
+`LogMiddleware` is in [tiny-blocks/http-logging](https://github.com/tiny-blocks/http-logging).
+
+### Mapping
+
+`ExceptionMappingTable` holds the rules, in the order declared. The first rule that matches wins, so declare the
+specific ones first. The table is read once, when the middleware is configured.
+
+#### when, whenAny, and whenSubclassOf
+
+Open a rule by saying which exceptions it matches.
+
+| Method                           | Matches                                      |
+|----------------------------------|----------------------------------------------|
+| `when(exceptionClass:)`          | Exactly the class given, not its subclasses. |
+| `whenAny(exceptionClasses:)`     | Exactly one of the classes of a list.        |
+| `whenSubclassOf(baseException:)` | The class given and every subclass.          |
+
+```php
+$rule = ExceptionMappingTable::create()->whenAny(exceptionClasses: [LengthException::class, RangeException::class]);
+$table = $rule->mapsTo(code: 'INVALID_INPUT', status: 400, message: 'The request is invalid.');
+```
+
+#### mapsTo
+
+Closes a rule with a fixed answer. It also takes `headers`.
+
+```php
+$rule = ExceptionMappingTable::create()->when(exceptionClass: RuntimeException::class);
+$table = $rule->mapsTo(code: 'BUSY', status: 503, message: 'Try again soon.', headers: ['Retry-After' => '30']);
+```
+
+Raises, in `TinyBlocks\Http\ErrorHandler\Exceptions`:
+
+| Exception              | When                                                                                     |
+|------------------------|------------------------------------------------------------------------------------------|
+| `HttpStatusOutOfRange` | The status is not a known 4xx or 5xx.                                                    |
+| `HttpHeaderMalformed`  | The name or the value of a header is not valid, or the header belongs to the connection. |
+
+The headers of the connection are `Connection`, `Keep-Alive`, `Proxy-Connection`, `Transfer-Encoding`, `Upgrade`, and
+`TE` with a value other than `trailers`. Both exceptions are raised while the table is declared, so a wrong rule fails
+when the middleware is configured.
+
+#### resolvesWith
+
+Closes a rule with a closure that receives the exception and returns a `MappedError`. Use it when the answer depends on
+the exception.
+
+```php
+$rule = ExceptionMappingTable::create()->when(exceptionClass: RuntimeException::class);
+$table = $rule->resolvesWith(resolver: static fn(RuntimeException $exception): MappedError
+    => new MappedError(code: 'GATEWAY_FAILED', status: 502, message: $exception->getMessage()));
+```
+
+`MappedError` takes the same arguments as [mapsTo](#mapsto), and raises the same exceptions. Here they are raised when
+the rule runs, so they count as [a rule that throws](#when-a-rule-throws). A closure that throws the exception it
+received declines it, and the exception is handled as unmapped.
+
+#### withDetails
+
+Adds entries to the body of a `MappedError`, next to the code and the message. Use it for what the client needs beyond
+them, such as the fields that failed validation.
 
 ```php
 <?php
 
 declare(strict_types=1);
 
+use TinyBlocks\Http\ErrorHandler\ExceptionMapping;
 use TinyBlocks\Http\ErrorHandler\ExceptionMappingTable;
 use TinyBlocks\Http\ErrorHandler\MappedError;
 
@@ -120,104 +205,208 @@ final class UserIsInvalid extends DomainException
     }
 }
 
-# Return this table from the mappings() method of your ExceptionMapping.
-$table = ExceptionMappingTable::create()
-    ->when(exceptionClass: UserIsInvalid::class)
-    ->resolvesWith(
-        resolver: static fn(UserIsInvalid $exception): MappedError => new MappedError(
-            code: 'USER_IS_INVALID',
-            status: 422,
-            message: $exception->getMessage()
-        )->withDetails(details: ['errors' => $exception->errors])
-    );
+final readonly class UserExceptionMapping implements ExceptionMapping
+{
+    public function mappings(): ExceptionMappingTable
+    {
+        return ExceptionMappingTable::create()
+            ->when(exceptionClass: UserIsInvalid::class)
+            ->resolvesWith(resolver: static fn(UserIsInvalid $exception): MappedError => new MappedError(
+                code: 'USER_IS_INVALID',
+                status: 422,
+                message: $exception->getMessage()
+            )->withDetails(details: ['errors' => $exception->errors]));
+    }
+}
 
 # new UserIsInvalid(errors: ['email' => 'The address has no domain.']) is answered with
 # {"code":"USER_IS_INVALID","message":"The user is not valid.","errors":{"email":"The address has no domain."}}
 ```
 
-A detail named `code` or `message` is not written. `ExceptionMappingTable::mapTo` returns the `MappedError` of an
-exception, or `null`, which is useful to test a mapping.
+A detail named `code` or `message` is not written.
 
-### Unmapped exceptions
+#### mapTo
+
+Returns the `MappedError` of an exception, or `null` when no rule matches. Use it to test a mapping without the
+middleware.
+
+```php
+$table = new OrderExceptionMapping()->mappings();
+$table->mapTo(exception: new DomainException())->code; # ORDER_REFUSED
+$table->mapTo(exception: new LogicException());        # null
+```
+
+#### mergedWith
+
+Returns a table with the rules of this one, followed by the rules of another. Use it to build one mapping from parts.
+
+```php
+$defaults = ExceptionMappingTable::create()->when(exceptionClass: LogicException::class);
+$defaults = $defaults->mapsTo(code: 'FAILED', status: 500, message: 'The operation failed.');
+$table = new OrderExceptionMapping()->mappings()->mergedWith(other: $defaults);
+```
+
+### Configuring
+
+`ErrorMiddleware::create()` returns the builder. Only a mapping is required.
+
+#### withMapping and withMappings
+
+Set the rules. When several modules own a mapping, pass them all to `withMappings`. They are evaluated in the order
+given, as if they were one table.
+
+```php
+$mappings = [new OrderExceptionMapping(), new UserExceptionMapping()];
+$middleware = ErrorMiddleware::create()->withMappings(...$mappings)->build();
+```
+
+`build()` raises `MappingNotConfigured` when there is no mapping.
+
+#### withMessage
+
+Changes the message that the client reads, for example to translate it. The closure receives an `ErrorPayload`, with
+`code`, `status`, `message`, and `wasMapped`, and the request. Without it, the client reads the message of the rule.
+
+```php
+$messages = ['ORDER_NOT_FOUND' => 'O pedido não existe.'];
+$translate = static fn(ErrorPayload $payload): string => $messages[$payload->code] ?? $payload->message;
+$builder = ErrorMiddleware::create()->withMessage(resolver: $translate);
+# The order of the main example is answered with {"code":"ORDER_NOT_FOUND","message":"O pedido não existe."}
+```
+
+#### withLogger
+
+Sets the PSR-3 logger. **Nothing is logged until `logErrors` is on in [withSettings](#withsettings).**
+
+```php
+$builder = ErrorMiddleware::create()->withLogger(logger: $logger);
+```
+
+#### withSettings
+
+Sets what is logged and shown. When it is omitted, every flag is `false`, as in `ErrorHandlingSettings::default()`.
+
+| Flag                  | Effect                                                                               |
+|-----------------------|--------------------------------------------------------------------------------------|
+| `logErrors`           | Logs every handled error.                                                            |
+| `logErrorDetails`     | Adds the file, line, and trace to the entry.                                         |
+| `displayErrorDetails` | Adds the class, file, line, and trace to the generic `500` that the client receives. |
+
+```php
+$settings = ErrorHandlingSettings::from(logErrors: true, logErrorDetails: true, displayErrorDetails: false);
+$builder = ErrorMiddleware::create()->withLogger(logger: $logger)->withSettings(settings: $settings);
+```
+
+**Keep `displayErrorDetails` off in production**, because it shows the inside of your application to the client.
+
+#### withReporter
+
+Adds an [ErrorReporter](#errorreporter). Call it once for each reporter.
+
+```php
+$builder = ErrorMiddleware::create()->withReporter(reporter: new SilentErrorReporter());
+```
+
+`SilentErrorReporter`, in `TinyBlocks\Http\ErrorHandler\Reporters`, reports nothing. Use it where reporting is off, so
+the wiring stays the same in every environment.
+
+#### withPriority
+
+Replaces the rule that gives a [ReportingPriority](#reportingpriority) to each error. The closure receives the
+`MappedError`, or `null`, and the status, a `TinyBlocks\Http\Code`.
+
+```php
+$priority = static fn(?MappedError $mapped, Code $status): ReportingPriority
+    => $status === Code::NOT_FOUND ? ReportingPriority::LOW : ReportingPriority::from(mapped: $mapped, status: $status);
+$builder = ErrorMiddleware::create()->withPriority(resolver: $priority);
+```
+
+#### withFallbackOnUnmapped
+
+Pass `false` to rethrow the exceptions that no rule matches, so that an outer handler sees them. They are then neither
+logged nor reported. When it is omitted, the middleware [answers them](#unmapped-exceptions).
+
+```php
+$builder = ErrorMiddleware::create()->withFallbackOnUnmapped(fallbackOnUnmapped: false);
+```
+
+### Answering
+
+The client always receives a `code` and a `message` in JSON, whatever fails.
+
+#### Unmapped exceptions
 
 | Exception                      | Answer                                                                    |
 |--------------------------------|---------------------------------------------------------------------------|
-| Its code is a known 4xx status | That status, such as `404 {"code":"NOT_FOUND","message":"Not Found."}`    |
-| Any other                      | `500 {"code":"INTERNAL_ERROR","message":"An unexpected error occurred."}` |
+| Its code is a known 4xx        | That status, such as `404 {"code":"NOT_FOUND","message":"Not Found."}`    |
+| Any other, a 5xx code included | `500 {"code":"INTERNAL_ERROR","message":"An unexpected error occurred."}` |
 
-The first row covers the routing exceptions of a framework. A `405` carries the `Allow` header when the exception has
-`getAllowedMethods()`, as the one of Slim does.
+The first row covers the routing exceptions of a framework, which need no rule. A `405` has the `Allow` header when the
+exception has `getAllowedMethods()`, as the one of Slim does. A rule that answers `405` without that header gets it too.
 
-An HTTP client may use the status of the upstream as the code of its exception. Map these exceptions, otherwise an
-expired credential of yours tells your caller that they are not authenticated.
+**Map the exceptions of your HTTP client.** It may use the status of the other service as the code of its exception. A
+`401` caused by an expired credential of yours would then tell your caller that they are not authenticated.
 
-To rethrow unmapped exceptions to an outer handler, call `withFallbackOnUnmapped(fallbackOnUnmapped: false)` on the
-builder. They are then neither logged nor reported.
+#### When a rule throws
 
-### Rewriting the message
+The client still gets an answer when your own code fails while an exception is handled.
 
-`withMessage` settles the message the client reads, for example to translate it. The closure receives an `ErrorPayload`
-with `code`, `status`, `message`, and `wasMapped`, and the request.
+| What throws                                            | Answer                                              |
+|--------------------------------------------------------|-----------------------------------------------------|
+| The closure of `resolvesWith`                          | The generic `500`.                                  |
+| The closure of `withMessage`                           | The same response, with the message of the payload. |
+| The closure of `withPriority`, or `PrioritizedError`   | The same response, with the default priority.       |
+| A detail that cannot be encoded as JSON, such as `INF` | The same response, without the details.             |
+| The logger or a reporter                               | The same response, and the failure is discarded.    |
 
-```php
-<?php
+Except in the last case, the original exception is logged and reported first, and then the failure, as an unmapped error
+with status `500` and priority `CRITICAL`. With no logger and no reporter, neither of them leaves a trace.
 
-declare(strict_types=1);
+### Logging
 
-use Psr\Http\Message\ServerRequestInterface;
-use TinyBlocks\Http\ErrorHandler\ErrorMiddleware;
-use TinyBlocks\Http\ErrorHandler\ErrorPayload;
+Each handled error is one entry with the message `error`. It requires [withLogger](#withlogger) and the `logErrors`
+flag.
 
-$messages = ['ORDER_NOT_FOUND' => 'O pedido não existe.'];
+#### Levels
 
-$builder = ErrorMiddleware::create()
-    ->withMessage(resolver: static fn(ErrorPayload $payload, ServerRequestInterface $request): string
-        => $messages[$payload->code] ?? $payload->message);
-```
+| Status of the response | Level     |
+|------------------------|-----------|
+| 4xx                    | `warning` |
+| 5xx                    | `error`   |
 
-### Logging errors
+The priority of a report does not change the level.
 
-Nothing is logged by default. Set a PSR-3 logger and turn `logErrors` on. A 4xx answer is logged as `warning` and a
-5xx as `error`.
+#### Fields
 
-```php
-<?php
+| Field                   | Value                                                                        |
+|-------------------------|------------------------------------------------------------------------------|
+| `message`, `exception`  | The message and the class of the exception.                                  |
+| `status`, `code`        | The status and the error code of the response.                               |
+| `method`, `path`        | The method and the path of the request, without the query.                   |
+| `previous`              | The previous exceptions, the nearest first. Absent when there is none.       |
+| `file`, `line`, `trace` | Where the exception was raised, with `logErrorDetails`.                      |
+| `correlation_id`        | The [identifier of the request](#correlation-identifier), when there is one. |
 
-declare(strict_types=1);
+Each previous exception has its own `message` and `exception`, and its `file` and `line` with `logErrorDetails`.
 
-use Psr\Log\NullLogger;
-use TinyBlocks\Http\ErrorHandler\ErrorHandlingSettings;
-use TinyBlocks\Http\ErrorHandler\ErrorMiddleware;
+#### Sensitive data
 
-# Replace NullLogger with the logger of your application.
-$builder = ErrorMiddleware::create()
-    ->withLogger(logger: new NullLogger())
-    ->withSettings(settings: ErrorHandlingSettings::from(
-        logErrors: true,
-        logErrorDetails: true,
-        displayErrorDetails: false
-    ));
-```
+**The message of an exception is logged as it is**, so keep secrets out of it. A trace has the names of the functions
+and never their arguments, in the log and in the response, whatever `zend.exception_ignore_args` says.
 
-`displayErrorDetails` adds the class, file, line, and trace to the generic `500`. Keep it off in production. Every flag
-is `false` in `ErrorHandlingSettings::default()`.
+#### Correlation identifier
 
-| Context key             | Value                                                     |
-|-------------------------|-----------------------------------------------------------|
-| `message`, `exception`  | Message and class of the exception.                       |
-| `status`, `code`        | Status and error code of the response.                    |
-| `method`, `path`        | Method and path of the request, without the query string. |
-| `previous`              | Previous exceptions, when there are any.                  |
-| `file`, `line`, `trace` | Where it was raised, with `logErrorDetails`.              |
-| `correlation_id`        | Identifier of the request, when it carries one.           |
+Entries and reports have the identifier of the request when `CorrelationIdMiddleware` runs before this middleware. It
+comes from [tiny-blocks/http-correlation-id](https://github.com/tiny-blocks/http-correlation-id), which is installed
+with this library, and there is nothing else to configure.
 
-A trace never has the arguments of the functions, in the log or in the response. The message of an exception is logged
-as it is, so keep secrets out of it.
+### Reporting
 
-### Reporting errors
+A reporter forwards the handled errors to an error tracker, a metrics backend, or an audit trail.
 
-An `ErrorReporter` forwards handled errors to an error tracker, a metrics backend, or an audit trail. Call
-`withReporter` once per reporter.
+#### ErrorReporter
+
+Implement it to adapt one destination.
 
 ```php
 <?php
@@ -246,12 +435,33 @@ final readonly class AuditReporter implements ErrorReporter
     }
 }
 
-$builder = ErrorMiddleware::create()
-    ->withReporter(reporter: new AuditReporter(filter: ReportingFilter::SERVER_ERRORS_AND_UNMAPPED));
+$reporter = new AuditReporter(filter: ReportingFilter::SERVER_ERRORS_AND_UNMAPPED);
+$builder = ErrorMiddleware::create()->withReporter(reporter: $reporter);
 ```
 
-A `ReportedError` has `exception`, `status`, `method`, `path`, `route`, `priority`, `tags`, `mapped` (the `MappedError`
-or `null`), and `correlationId`. `wasMapped()` tells whether a rule matched.
+Reporters run before the response is sent, so a slow one delays it. When the destination is reached over the network,
+keep the errors and send them when the process ends.
+
+#### ReportedError
+
+It is what a reporter receives.
+
+| Property         | Value                                                                                  |
+|------------------|----------------------------------------------------------------------------------------|
+| `exception`      | The exception.                                                                         |
+| `status`         | The status of the response, a `TinyBlocks\Http\Code`.                                  |
+| `mapped`         | The `MappedError` of the rule, or `null`. `wasMapped()` tells which.                   |
+| `method`, `path` | The method and the path of the request, without the query.                             |
+| `route`          | The pattern of the matched route, from [RouteMiddleware](#routemiddleware), or `null`. |
+| `tags`           | The tags of the request, from [ReportingTags](#reportingtags).                         |
+| `priority`       | The [ReportingPriority](#reportingpriority).                                           |
+| `correlationId`  | The identifier of the request, or `null`.                                              |
+
+The path has identifiers, so do not use it as the label of a metric. Use the route.
+
+#### ReportingFilter
+
+Decides which errors are worth reporting. `accepts` answers for one error, as in the reporter above.
 
 | Filter                       | Accepts                                 |
 |------------------------------|-----------------------------------------|
@@ -259,22 +469,16 @@ or `null`), and `correlationId`. `wasMapped()` tells whether a rule matched.
 | `SERVER_ERRORS_AND_UNMAPPED` | Every 5xx and every unmapped exception. |
 | `EVERY_ERROR`                | Everything.                             |
 
-Reporters run before the response is sent, so a slow one delays it. An exception they throw is discarded.
-`SilentErrorReporter` reports nothing, for an environment where reporting is off.
+#### ReportingContext
 
-#### Tags
-
-An exception that implements `ReportingContext` carries the tags of its failure. A middleware or a handler below the
-error middleware adds the tags of the request through `ReportingTags`.
+An exception implements it to carry the tags of its own failure, such as the service that refused.
 
 ```php
 <?php
 
 declare(strict_types=1);
 
-use GuzzleHttp\Psr7\ServerRequest;
 use TinyBlocks\Http\ErrorHandler\ReportingContext;
-use TinyBlocks\Http\ErrorHandler\ReportingTags;
 
 final class CarrierUnavailable extends RuntimeException implements ReportingContext
 {
@@ -283,20 +487,25 @@ final class CarrierUnavailable extends RuntimeException implements ReportingCont
         return ['service' => 'carrier'];
     }
 }
+```
 
-# The request your middleware or handler receives.
-$request = new ServerRequest('GET', '/orders/42');
+They are not in `ReportedError::$tags`, so a reporter of yours reads them from the exception. Trackers index each tag,
+so use stable names and values from a small set.
 
-# from() returns null when no error middleware is above, so the call does nothing there.
+#### ReportingTags
+
+A middleware or a handler that runs after this one adds the tags of the whole request, such as the customer it belongs
+to.
+
+```php
 ReportingTags::from(request: $request)?->add(key: 'organization_id', value: 'acme');
 ```
 
-`ReportedError::$tags` has the tags of the request. A reporter of yours reads the ones of the exception from
-`reportingTags()`. `SentryReporter` sends both, and the exception wins over a request tag of the same name.
+`from` returns `null` when the error middleware is not in the pipeline, so the call does nothing there.
 
-#### Priority
+#### ReportingPriority
 
-Each error has a `ReportingPriority`.
+Tells how much attention an error deserves.
 
 | Priority   | Default for                                          |
 |------------|------------------------------------------------------|
@@ -305,16 +514,14 @@ Each error has a `ReportingPriority`.
 | `MEDIUM`   | A client error.                                      |
 | `LOW`      | Nothing. Only you know which failure is known noise. |
 
-An exception that implements `PrioritizedError` names its own. `withPriority` replaces the default for all the others.
+[withPriority](#withpriority) replaces the default. An exception that implements `PrioritizedError` names its own, and
+wins over both.
 
 ```php
 <?php
 
 declare(strict_types=1);
 
-use TinyBlocks\Http\Code;
-use TinyBlocks\Http\ErrorHandler\ErrorMiddleware;
-use TinyBlocks\Http\ErrorHandler\MappedError;
 use TinyBlocks\Http\ErrorHandler\PrioritizedError;
 use TinyBlocks\Http\ErrorHandler\ReportingPriority;
 
@@ -325,65 +532,12 @@ final class PaymentTimedOut extends RuntimeException implements PrioritizedError
         return ReportingPriority::CRITICAL;
     }
 }
-
-$builder = ErrorMiddleware::create()
-    ->withPriority(resolver: static fn(?MappedError $mapped, Code $status): ReportingPriority
-        => $status === Code::NOT_FOUND
-            ? ReportingPriority::LOW
-            : ReportingPriority::from(mapped: $mapped, status: $status));
 ```
 
-### Reporting to Sentry
+#### RouteMiddleware
 
-`SentryReporter` needs the SDK, which you install yourself.
-
-```bash
-composer require sentry/sentry
-```
-
-`initializedWith` starts the SDK and binds it as the current hub, so fatal errors reach the same project. An empty DSN
-leaves it disabled.
-
-```php
-<?php
-
-declare(strict_types=1);
-
-use TinyBlocks\Http\ErrorHandler\ErrorMiddleware;
-use TinyBlocks\Http\ErrorHandler\Reporters\SentryReporter;
-
-$builder = ErrorMiddleware::create()
-    ->withReporter(reporter: SentryReporter::initializedWith(
-        dsn: '',
-        release: 'orders@1.4.0',
-        environment: 'production'
-    ));
-```
-
-When the application already starts the SDK, pass its hub.
-
-```php
-SentryReporter::from(hub: SentrySdk::getCurrentHub(), filter: ReportingFilter::EVERY_ERROR);
-```
-
-Both take a `filter`, `SERVER_ERRORS` by default. The arguments of the functions in a stack trace are never sent. With
-`initializedWith`, the body, the headers, the query string, and the user of the request are not sent either. With
-`from`, your hub decides that.
-
-| Sentry field     | Value                                                              |
-|------------------|--------------------------------------------------------------------|
-| `error_code`     | Tag. Code of the rule that matched, when one did.                  |
-| `error_mapped`   | Tag. `true` or `false`.                                            |
-| `status_code`    | Tag. Status of the response.                                       |
-| `correlation_id` | Tag. Identifier of the request, when it carries one.               |
-| `http`           | Context. Method and path of the request, without the query string. |
-| Level            | `fatal`, `error`, `warning`, or `info`, from `CRITICAL` to `LOW`.  |
-| Transaction      | The [matched route](#naming-the-matched-route), when it is known.  |
-
-### Naming the matched route
-
-A path has identifiers, so it names one request. Register `RouteMiddleware` inside the router to report the pattern
-instead, which is safe to index. The closure reads it from your framework, Slim in this example.
+Reports the pattern of the matched route, such as `/orders/{id}`, which names the endpoint instead of one request. The
+closure reads it from your framework, Slim in this example, and returns `null` when no route matched.
 
 ```php
 <?php
@@ -415,45 +569,68 @@ $reporter = new class implements ErrorReporter {
     }
 };
 
+$middleware = ErrorMiddleware::create()->withMapping(mapping: $mapping)->withReporter(reporter: $reporter)->build();
+
 $application = AppFactory::create();
 $application->get('/orders/{id}', static fn() => throw new RuntimeException(message: 'Failure.'));
 
-# In Slim the last middleware added is the outermost, so keep this order.
+# The last one added runs first: errors, then routing, then the name of the route.
 $application->add(RouteMiddleware::resolvedBy(
     resolver: static fn(ServerRequestInterface $request): ?string
         => RouteContext::fromRequest($request)->getRoute()?->getPattern()
 ));
 $application->addRoutingMiddleware();
-$application->add(ErrorMiddleware::create()->withMapping(mapping: $mapping)->withReporter(reporter: $reporter)->build());
+$application->add($middleware);
 
 $application->handle(new ServerRequest('GET', '/orders/42')); # /orders/{id}
 ```
 
-### When a rule throws
+### Sentry
 
-The client still gets an answer when your own code fails while an exception is handled.
+`TinyBlocks\Http\ErrorHandler\Reporters\SentryReporter` reports to Sentry. It needs the SDK, which you install yourself:
 
-| What throws                                          | Answer                                              |
-|------------------------------------------------------|-----------------------------------------------------|
-| The closure of `resolvesWith`                        | The generic `500`.                                  |
-| The closure of `withMessage`                         | The same response, with the message of the payload. |
-| The closure of `withPriority`, or `PrioritizedError` | The same response, with the default priority.       |
-| A detail that cannot be encoded as JSON              | The same response, without the details.             |
-| The logger or a reporter                             | The same response, and the failure is discarded.    |
+```bash
+composer require sentry/sentry
+```
 
-Except in the last case, both the original exception and the new failure are logged and reported. A closure of
-`resolvesWith` that rethrows the exception it received declines it, and the exception is handled as unmapped.
+Both ways to create it take a [filter](#reportingfilter), which is `SERVER_ERRORS` when omitted.
 
-### Configuration errors
+#### initializedWith
 
-| Exception              | Raised when                                                             |
-|------------------------|-------------------------------------------------------------------------|
-| `MappingNotConfigured` | `build()` is called without a mapping.                                  |
-| `HttpStatusOutOfRange` | A `MappedError` has a status that is not a known 4xx or 5xx.            |
-| `HttpHeaderMalformed`  | A header of a `MappedError` is malformed or specific to the connection. |
+Starts the SDK, and binds it as the current hub, so what the SDK captures by itself, such as a fatal error, reaches the
+same project.
 
-A rule closed with `mapsTo` raises the last two when the middleware is configured, and one closed with `resolvesWith`
-only when the exception happens, where it counts as [a rule that throws](#when-a-rule-throws).
+```php
+$reporter = SentryReporter::initializedWith(dsn: $dsn, release: 'orders@1.4.0', environment: 'production');
+$builder = ErrorMiddleware::create()->withReporter(reporter: $reporter);
+```
+
+An empty DSN leaves the SDK disabled, and an empty release sends none, so the same wiring serves every environment.
+
+#### from
+
+Uses the hub of an application that starts the SDK by itself, for example to set a sample rate. The class of the hub is
+`Sentry\SentrySdk`.
+
+```php
+$reporter = SentryReporter::from(hub: SentrySdk::getCurrentHub(), filter: ReportingFilter::EVERY_ERROR);
+```
+
+#### What Sentry receives
+
+| Sentry field     | Value                                                                             |
+|------------------|-----------------------------------------------------------------------------------|
+| `error_code`     | Tag. The code of the rule that matched, when one did.                             |
+| `error_mapped`   | Tag. `true` or `false`.                                                           |
+| `status_code`    | Tag. The status of the response.                                                  |
+| `correlation_id` | Tag. The identifier of the request, when there is one.                            |
+| Your own tags    | From `ReportingTags` and `ReportingContext`. The exception wins over the request. |
+| `http`           | Context. The method and the path of the request, without the query.               |
+| Level            | `fatal`, `error`, `warning`, or `info`, from `CRITICAL` to `LOW`.                 |
+| Transaction      | The matched route, when it is known.                                              |
+
+The arguments of the functions in a stack trace are never sent. With `initializedWith`, the body, the headers, the
+query, and the user of the request are not sent either. **With `from`, your hub decides that.**
 
 ## License
 
