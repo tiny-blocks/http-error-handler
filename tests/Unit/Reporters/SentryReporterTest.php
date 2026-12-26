@@ -32,6 +32,7 @@ use TinyBlocks\Http\CorrelationId\CorrelationId;
 use TinyBlocks\Http\CorrelationId\CorrelationIdMiddleware;
 use TinyBlocks\Http\ErrorHandler\ErrorMiddleware;
 use TinyBlocks\Http\ErrorHandler\MappedError;
+use TinyBlocks\Http\ErrorHandler\ReportedError;
 use TinyBlocks\Http\ErrorHandler\Reporters\SentryReporter;
 use TinyBlocks\Http\ErrorHandler\ReportingFilter;
 use TinyBlocks\Http\ErrorHandler\ReportingPriority;
@@ -123,6 +124,59 @@ final class SentryReporterTest extends TestCase
         self::assertNotNull($options);
         self::assertSame('never', $options->getMaxRequestBodySize());
         self::assertFalse($options->shouldSendDefaultPii());
+    }
+
+    public function testReportWhenTheHubTagsABuiltInNameThenTheBuiltInWins(): void
+    {
+        /** @Given the default tags of an application, some with a name that the library sends */
+        $tags = [
+            'service'        => 'payment',
+            'error_code'     => 'OWN_CODE',
+            'status_code'    => '200',
+            'error_mapped'   => 'no',
+            'correlation_id' => 'own-identifier'
+        ];
+
+        /** @And the identifier of the request */
+        $correlationId = new readonly class implements CorrelationId {
+            public function toString(): string
+            {
+                return '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+            }
+        };
+
+        /** @And a Sentry transport recording whatever the hub sends */
+        $sentry = new RecordingSentry();
+
+        /** @And the client of that hub sending them with every event */
+        $sentry->hub()->getClient()?->getOptions()->setTags(tags: $tags);
+
+        /** @And an error that a rule described */
+        $error = new ReportedError(
+            path: '/v1/orders',
+            method: 'GET',
+            status: Code::SERVICE_UNAVAILABLE,
+            priority: ReportingPriority::HIGH,
+            exception: new RuntimeException('Upstream down'),
+            mapped: new MappedError(code: 'UPSTREAM_UNAVAILABLE', status: 503, message: 'Try again soon.'),
+            correlationId: $correlationId
+        );
+
+        /** @When the error is reported */
+        SentryReporter::from(hub: $sentry->hub())->report(error: $error);
+
+        /** @Then the library keeps its own tags, and the other default still travels */
+        self::assertNotNull($sentry->sent);
+        self::assertEquals(
+            [
+                'service'        => 'payment',
+                'error_code'     => 'UPSTREAM_UNAVAILABLE',
+                'status_code'    => '503',
+                'error_mapped'   => 'true',
+                'correlation_id' => '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b'
+            ],
+            $sentry->sent->getTags()
+        );
     }
 
     public function testInitializedWithWhenDsnIsEmptyThenTheSdkStaysDisabled(): void
@@ -293,6 +347,57 @@ final class SentryReporterTest extends TestCase
         self::assertArrayNotHasKey('correlation_id', $sentry->sent->getTags());
     }
 
+    public function testReportWhenTheRequestTagsABuiltInNameThenTheBuiltInWins(): void
+    {
+        /** @Given the tags of a request, some with a name that the library sends */
+        $tags = [
+            'service'        => 'payment',
+            'error_code'     => 'OWN_CODE',
+            'status_code'    => '200',
+            'error_mapped'   => 'no',
+            'correlation_id' => 'own-identifier'
+        ];
+
+        /** @And the identifier of the request */
+        $correlationId = new readonly class implements CorrelationId {
+            public function toString(): string
+            {
+                return '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+            }
+        };
+
+        /** @And a Sentry transport recording whatever the hub sends */
+        $sentry = new RecordingSentry();
+
+        /** @And an error that a rule described */
+        $error = new ReportedError(
+            path: '/v1/orders',
+            method: 'GET',
+            status: Code::SERVICE_UNAVAILABLE,
+            priority: ReportingPriority::HIGH,
+            exception: new RuntimeException('Upstream down'),
+            tags: $tags,
+            mapped: new MappedError(code: 'UPSTREAM_UNAVAILABLE', status: 503, message: 'Try again soon.'),
+            correlationId: $correlationId
+        );
+
+        /** @When the error is reported */
+        SentryReporter::from(hub: $sentry->hub())->report(error: $error);
+
+        /** @Then the library keeps its own tags, and the other tag still travels */
+        self::assertNotNull($sentry->sent);
+        self::assertEquals(
+            [
+                'service'        => 'payment',
+                'error_code'     => 'UPSTREAM_UNAVAILABLE',
+                'status_code'    => '503',
+                'error_mapped'   => 'true',
+                'correlation_id' => '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b'
+            ],
+            $sentry->sent->getTags()
+        );
+    }
+
     public function testReportWhenUnmappedFilterThenMappedClientErrorIsDropped(): void
     {
         /** @Given a request */
@@ -394,6 +499,56 @@ final class SentryReporterTest extends TestCase
         /** @Then what the request accumulated below survives the immutable copies above it */
         self::assertNotNull($sentry->sent);
         self::assertSame('0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b', $sentry->sent->getTags()['organization_id']);
+    }
+
+    public function testReportWhenTheExceptionTagsABuiltInNameThenTheBuiltInWins(): void
+    {
+        /** @Given the tags of an exception, some with a name that the library sends */
+        $tags = [
+            'service'        => 'payment',
+            'error_code'     => 'OWN_CODE',
+            'status_code'    => '200',
+            'error_mapped'   => 'no',
+            'correlation_id' => 'own-identifier'
+        ];
+
+        /** @And the identifier of the request */
+        $correlationId = new readonly class implements CorrelationId {
+            public function toString(): string
+            {
+                return '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+            }
+        };
+
+        /** @And a Sentry transport recording whatever the hub sends */
+        $sentry = new RecordingSentry();
+
+        /** @And an error that a rule described */
+        $error = new ReportedError(
+            path: '/v1/orders',
+            method: 'GET',
+            status: Code::SERVICE_UNAVAILABLE,
+            priority: ReportingPriority::HIGH,
+            exception: new ContextualException(tags: $tags),
+            mapped: new MappedError(code: 'UPSTREAM_UNAVAILABLE', status: 503, message: 'Try again soon.'),
+            correlationId: $correlationId
+        );
+
+        /** @When the error is reported */
+        SentryReporter::from(hub: $sentry->hub())->report(error: $error);
+
+        /** @Then the library keeps its own tags, and the other tag still travels */
+        self::assertNotNull($sentry->sent);
+        self::assertEquals(
+            [
+                'service'        => 'payment',
+                'error_code'     => 'UPSTREAM_UNAVAILABLE',
+                'status_code'    => '503',
+                'error_mapped'   => 'true',
+                'correlation_id' => '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b'
+            ],
+            $sentry->sent->getTags()
+        );
     }
 
     public function testReportWhenContextDeclaresNoPriorityThenTheStatusDecidesIt(): void
@@ -763,6 +918,39 @@ final class SentryReporterTest extends TestCase
         /** @Then the declared priority wins over the one a 503 would have yielded */
         self::assertNotNull($sentry->sent);
         self::assertEquals(Severity::info(), $sentry->sent->getLevel());
+    }
+
+    public function testReportWhenTheLibraryHasNoValueForABuiltInNameThenTheOwnTagTravels(): void
+    {
+        /** @Given the tags of an exception, named as two that depend on the rule and on the identifier */
+        $tags = ['error_code' => 'OWN_CODE', 'correlation_id' => 'own-identifier'];
+
+        /** @And a Sentry transport recording whatever the hub sends */
+        $sentry = new RecordingSentry();
+
+        /** @And an error with no rule and no identifier */
+        $error = new ReportedError(
+            path: '/v1/orders',
+            method: 'GET',
+            status: Code::SERVICE_UNAVAILABLE,
+            priority: ReportingPriority::HIGH,
+            exception: new ContextualException(tags: $tags)
+        );
+
+        /** @When the error is reported */
+        SentryReporter::from(hub: $sentry->hub())->report(error: $error);
+
+        /** @Then nothing collides, so both travel */
+        self::assertNotNull($sentry->sent);
+        self::assertEquals(
+            [
+                'error_code'     => 'OWN_CODE',
+                'status_code'    => '503',
+                'error_mapped'   => 'false',
+                'correlation_id' => 'own-identifier'
+            ],
+            $sentry->sent->getTags()
+        );
     }
 
     public function testInitializedWithWhenTheSdkGathersTheRequestAndTheUserThenNeitherIsSent(): void
