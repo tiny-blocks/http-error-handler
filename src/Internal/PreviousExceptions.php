@@ -7,7 +7,6 @@ namespace TinyBlocks\Http\ErrorHandler\Internal;
 use Generator;
 use Throwable;
 use TinyBlocks\Collection\Collection;
-use TinyBlocks\Http\ErrorHandler\ErrorHandlingSettings;
 
 /** @extends Collection<Throwable> */
 final class PreviousExceptions extends Collection
@@ -25,17 +24,25 @@ final class PreviousExceptions extends Collection
         });
     }
 
-    public function describedWith(ErrorHandlingSettings $settings): array
+    public function named(): array
     {
         return $this
-            ->map(static fn(Throwable $previous): array => $settings->logErrorDetails
-                ? [
-                    'message'   => $previous->getMessage(),
-                    'exception' => $previous::class,
-                    'file'      => $previous->getFile(),
-                    'line'      => $previous->getLine()
-                ]
-                : ['message' => $previous->getMessage(), 'exception' => $previous::class])
+            ->map(static fn(Throwable $previous): array => [
+                'message'   => $previous->getMessage(),
+                'exception' => get_debug_type($previous)
+            ])
+            ->elements();
+    }
+
+    public function located(): array
+    {
+        return $this
+            ->map(static fn(Throwable $previous): array => [
+                'message'   => $previous->getMessage(),
+                'exception' => get_debug_type($previous),
+                'file'      => $previous->getFile(),
+                'line'      => $previous->getLine()
+            ])
             ->elements();
     }
 }

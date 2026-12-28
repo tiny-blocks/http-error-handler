@@ -7,6 +7,7 @@ namespace Test\TinyBlocks\Http\ErrorHandler\Unit;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use Throwable;
+use TinyBlocks\Http\Code;
 use TinyBlocks\Http\ErrorHandler\ExceptionMappingTable;
 use TinyBlocks\Http\ErrorHandler\MappedError;
 
@@ -42,6 +43,21 @@ final class ExceptionMappingRuleTest extends TestCase
 
         /** @Then a new table instance is returned */
         self::assertNotSame($originalTable, $newTable);
+    }
+
+    public function testMapsToWhenStatusIsACodeThenMappedErrorHasItsNumber(): void
+    {
+        /** @Given a rule for RuntimeException whose status is a case of the enum */
+        $table = ExceptionMappingTable::create()
+            ->when(exceptionClass: RuntimeException::class)
+            ->mapsTo(code: 'ERR', status: Code::CONFLICT, message: 'error');
+
+        /** @When mapping a RuntimeException */
+        $result = $table->mapTo(exception: new RuntimeException());
+
+        /** @Then the MappedError has the number of that case */
+        self::assertNotNull($result);
+        self::assertSame(409, $result->status);
     }
 
     public function testMapsToWhenHeadersOmittedThenMappedErrorHasEmptyHeaders(): void

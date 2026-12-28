@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Test\TinyBlocks\Http\ErrorHandler\Unit;
 
+use DomainException;
 use LogicException;
 use OverflowException;
 use PHPUnit\Framework\TestCase;
@@ -163,6 +164,37 @@ final class ExceptionMappingTableTest extends TestCase
         /** @Then the first registration's code is returned */
         self::assertNotNull($result);
         self::assertSame('FIRST', $result->code);
+    }
+
+    public function testMergedWithWhenBothTablesHaveSeveralRulesThenEveryRuleIsKept(): void
+    {
+        /** @Given a table with two rules */
+        $primary = ExceptionMappingTable::create()
+            ->when(exceptionClass: RuntimeException::class)
+            ->mapsTo(code: 'RUNTIME', status: 409, message: 'Runtime translation.')
+            ->when(exceptionClass: LogicException::class)
+            ->mapsTo(code: 'LOGIC', status: 422, message: 'Logic translation.');
+
+        /** @And another table with two rules */
+        $secondary = ExceptionMappingTable::create()
+            ->when(exceptionClass: OverflowException::class)
+            ->mapsTo(code: 'OVERFLOW', status: 429, message: 'Overflow translation.')
+            ->when(exceptionClass: DomainException::class)
+            ->mapsTo(code: 'DOMAIN', status: 400, message: 'Domain translation.');
+
+        /** @When the tables are merged */
+        $merged = $primary->mergedWith(other: $secondary);
+
+        /** @Then each exception is resolved by its own rule */
+        self::assertSame(
+            ['RUNTIME', 'LOGIC', 'OVERFLOW', 'DOMAIN'],
+            [
+                $merged->mapTo(exception: new RuntimeException())?->code,
+                $merged->mapTo(exception: new LogicException())?->code,
+                $merged->mapTo(exception: new OverflowException())?->code,
+                $merged->mapTo(exception: new DomainException())?->code
+            ]
+        );
     }
 
     public function testMapToWhenAnyExactClassMatchesListedExceptionThenReturnsMappedError(): void

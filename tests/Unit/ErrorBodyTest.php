@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace Test\TinyBlocks\Http\ErrorHandler\Unit;
 
 use GuzzleHttp\Psr7\ServerRequest;
+use GuzzleHttp\Psr7\Uri;
+use LogicException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use TinyBlocks\Http\Code;
+use TinyBlocks\Http\ErrorHandler\ErrorHandlingSettings;
 use TinyBlocks\Http\ErrorHandler\ErrorMiddleware;
 use TinyBlocks\Http\ErrorHandler\MappedError;
 
@@ -101,6 +104,54 @@ final class ErrorBodyTest extends TestCase
         );
     }
 
+    public function testProcessWhenDetailsAreDisplayedThenTheBodyTellsTheReason(): void
+    {
+        /** @Given a request */
+        $request = new ServerRequest('POST', '/v1/users');
+
+        /** @And the exception that caused another one, of a class without a name */
+        $cause = new class ('The column is missing.') extends LogicException {
+        };
+
+        /** @And the exception the handler throws */
+        $exception = new RuntimeException('The user was not saved.', 0, $cause);
+
+        /** @And a middleware that displays the details and nothing else */
+        $middleware = ErrorMiddleware::create()
+            ->withMapping(mapping: new UnmappedExceptions())
+            ->withSettings(settings: ErrorHandlingSettings::from(
+                logErrors: false,
+                logErrorDetails: false,
+                displayErrorDetails: true
+            ))
+            ->build();
+
+        /** @When the middleware handles the failure of that request */
+        $actual = $middleware->process($request, new ThrowingHandler(exception: $exception));
+
+        /** @Then the body has the text of the exception, where it was raised, and what caused it */
+        $body = (array)json_decode((string)$actual->getBody(), true);
+        self::assertSame(
+            [
+                'code'      => 'INTERNAL_ERROR',
+                'message'   => 'An unexpected error occurred.',
+                'reason'    => 'The user was not saved.',
+                'exception' => RuntimeException::class,
+                'file'      => __FILE__,
+                'line'      => $exception->getLine(),
+                'previous'  => [
+                    [
+                        'message'   => 'The column is missing.',
+                        'exception' => 'LogicException@anonymous',
+                        'file'      => __FILE__,
+                        'line'      => $cause->getLine()
+                    ]
+                ]
+            ],
+            array_diff_key($body, ['trace' => []])
+        );
+    }
+
     public function testProcessWhenDetailsNameTheCodeOrTheMessageThenBothAreKept(): void
     {
         /** @Given a request */
@@ -152,6 +203,27 @@ final class ErrorBodyTest extends TestCase
         self::assertInstanceOf(MethodRefused::class, $reporter->errors[0]->exception);
     }
 
+    #[DataProvider('bodyHeadersDataProvider')]
+    public function testProcessWhenARuleDescribesTheBodyThenThoseHeadersAreNotSent(array $headers): void
+    {
+        /** @Given a request */
+        $request = new ServerRequest('POST', '/v1/users');
+
+        /** @And a rule carrying what the headers of an upstream response said about its own body */
+        $mapped = new MappedError(code: 'GATEWAY_FAILED', status: 502, message: 'It failed.', headers: $headers);
+
+        /** @And a middleware answering with that rule */
+        $middleware = ErrorMiddleware::create()
+            ->withMapping(mapping: new ResolvedExceptions(mapped: $mapped))
+            ->build();
+
+        /** @When the middleware handles the failure of that request */
+        $actual = $middleware->process($request, new ThrowingHandler(exception: new RuntimeException('Failed.')));
+
+        /** @Then the response carries only the headers that are true for its body */
+        self::assertSame(['Content-Type', 'X-Id'], array_keys($actual->getHeaders()));
+    }
+
     #[DataProvider('mappedMethodsDataProvider')]
     public function testProcessWhenARuleDescribesTheExceptionThenItsAllowHeaderWins(
         MappedError $mapped,
@@ -199,6 +271,39 @@ final class ErrorBodyTest extends TestCase
         self::assertSame($expected, array_diff_key($actual->getHeaders(), ['Content-Type' => []]));
     }
 
+    public function testProcessWhenNothingCausedTheExceptionThenTheBodyHasNoPrevious(): void
+    {
+        /** @Given a request */
+        $request = new ServerRequest('POST', '/v1/users');
+
+        /** @And a middleware that displays the details */
+        $middleware = ErrorMiddleware::create()
+            ->withMapping(mapping: new UnmappedExceptions())
+            ->withSettings(settings: ErrorHandlingSettings::from(
+                logErrors: false,
+                logErrorDetails: false,
+                displayErrorDetails: true
+            ))
+            ->build();
+
+        /** @When the middleware handles an exception without a previous one */
+        $actual = $middleware->process($request, new ThrowingHandler(exception: new RuntimeException('Down.')));
+
+        /** @Then the body ends with the trace */
+        self::assertSame(
+            ['code', 'message', 'reason', 'exception', 'file', 'line', 'trace'],
+            array_keys((array)json_decode((string)$actual->getBody(), true))
+        );
+    }
+
+    public static function bodyHeadersDataProvider(): array
+    {
+        return [
+            'The length of another body'   => ['headers' => ['Content-Length' => '19', 'X-Id' => '1']],
+            'The encoding of another body' => ['headers' => ['content-encoding' => 'gzip', 'X-Id' => '1']]
+        ];
+    }
+
     public static function mappedMethodsDataProvider(): array
     {
         return [
@@ -227,7 +332,19 @@ final class ErrorBodyTest extends TestCase
         return [
             'An integer value'        => ['headers' => ['Retry-After' => 60], 'expected' => ['Retry-After' => ['60']]],
             'A name made of digits'   => ['headers' => ['404' => 'yes'], 'expected' => ['404' => ['yes']]],
-            'A list holding integers' => ['headers' => ['X-Limit' => [1, 2]], 'expected' => ['X-Limit' => ['1', '2']]]
+            'A Stringable value'      => [
+                'headers'  => ['Link' => new Uri('https://user:secret@example.com:8443/terms')],
+                'expected' => ['Link' => ['https://user:secret@example.com:8443/terms']]
+            ],
+            'A backed enum value'     => [
+                'headers'  => ['X-Status' => Code::BAD_GATEWAY],
+                'expected' => ['X-Status' => ['502']]
+            ],
+            'A list holding integers' => ['headers' => ['X-Limit' => [1, 2]], 'expected' => ['X-Limit' => ['1', '2']]],
+            'A list holding objects'  => [
+                'headers'  => ['X-Terms' => [new Uri('/terms'), Code::BAD_GATEWAY]],
+                'expected' => ['X-Terms' => ['/terms', '502']]
+            ]
         ];
     }
 

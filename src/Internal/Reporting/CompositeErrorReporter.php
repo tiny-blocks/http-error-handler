@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace TinyBlocks\Http\ErrorHandler\Internal\Reporting;
 
-use Throwable;
 use TinyBlocks\Http\ErrorHandler\ErrorReporter;
 use TinyBlocks\Http\ErrorHandler\ReportedError;
 
@@ -21,17 +20,16 @@ final readonly class CompositeErrorReporter implements ErrorReporter
 
     public function with(ErrorReporter $reporter): CompositeErrorReporter
     {
-        return new CompositeErrorReporter(reporters: [...$this->reporters, $reporter]);
+        return new CompositeErrorReporter(reporters: [
+            ...$this->reporters,
+            ContainedErrorReporter::from(reporter: $reporter)
+        ]);
     }
 
     public function report(ReportedError $error): void
     {
         foreach ($this->reporters as $reporter) {
-            try {
-                $reporter->report($error);
-            } catch (Throwable) {
-                continue;
-            }
+            $reporter->report(error: $error);
         }
     }
 }

@@ -8,6 +8,7 @@ use Throwable;
 
 final readonly class StackTrace
 {
+    private const string SUFFIX_SEPARATOR = "\0";
     private const string UNKNOWN_LOCATION = '[internal function]';
 
     private function __construct(private array $lines)
@@ -17,8 +18,9 @@ final readonly class StackTrace
     public static function of(Throwable $exception): StackTrace
     {
         $frames = $exception->getTrace();
+        $printed = static fn(string $name): string => explode(self::SUFFIX_SEPARATOR, $name)[0];
         $lines = array_map(
-            static function (array $frame, int $position): string {
+            static function (array $frame, int $position) use ($printed): string {
                 $template = '%s(%d)';
                 $location = isset($frame['file'], $frame['line'])
                     ? sprintf($template, $frame['file'], $frame['line'])
@@ -30,9 +32,9 @@ final readonly class StackTrace
                     $template,
                     $position,
                     $location,
-                    ($frame['class'] ?? ''),
+                    $printed($frame['class'] ?? ''),
                     ($frame['type'] ?? ''),
-                    $frame['function']
+                    $printed($frame['function'])
                 );
             },
             $frames,

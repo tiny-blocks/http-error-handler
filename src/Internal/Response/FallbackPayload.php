@@ -7,11 +7,15 @@ namespace TinyBlocks\Http\ErrorHandler\Internal\Response;
 use TinyBlocks\Http\Code;
 use TinyBlocks\Http\ErrorHandler\ErrorPayload;
 
-final readonly class FallbackPayload
+final class FallbackPayload
 {
     private const string CODE = 'INTERNAL_ERROR';
 
     private const string MESSAGE = 'An unexpected error occurred.';
+
+    private function __construct()
+    {
+    }
 
     public static function of(Code $status): ErrorPayload
     {

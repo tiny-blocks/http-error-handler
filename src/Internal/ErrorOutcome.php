@@ -10,6 +10,7 @@ use Throwable;
 use TinyBlocks\Http\ErrorHandler\ErrorHandlingSettings;
 use TinyBlocks\Http\ErrorHandler\ErrorReporter;
 use TinyBlocks\Http\ErrorHandler\ExceptionMappingTable;
+use TinyBlocks\Http\ErrorHandler\Internal\Response\ErrorBody;
 use TinyBlocks\Http\ErrorHandler\Internal\Response\ErrorResponse;
 use TinyBlocks\Http\ErrorHandler\Internal\Response\FallbackResponse;
 use TinyBlocks\Http\ErrorHandler\Internal\Response\MappedResponse;
@@ -52,8 +53,11 @@ final readonly class ErrorOutcome
         $errorResponse ??= FallbackResponse::from(settings: $this->settings, exception: $exception);
         $payload = $errorResponse->payload();
         $message = $this->message->messageOf(payload: $payload, request: $request, containment: $containment);
-        $response = RenderedResponse::of(message: $message, exception: $exception, errorResponse: $errorResponse)
-            ->toResponse(containment: $containment);
+        $response = RenderedResponse::of(
+            body: ErrorBody::from(format: $this->settings->format, message: $message, payload: $payload),
+            exception: $exception,
+            errorResponse: $errorResponse
+        )->toResponse(containment: $containment);
 
         $error = new ReportedError(
             path: $request->getUri()->getPath(),
@@ -74,9 +78,9 @@ final readonly class ErrorOutcome
 
         $this->errorReporter->report($error);
 
-        $containment->failures()->each(
-            fn(Throwable $failure) => $this->errorReporter->report(FailureReport::of(error: $error, failure: $failure))
-        );
+        $containment->each(action: function (Throwable $failure) use ($error): void {
+            $this->errorReporter->report(FailureReport::of(error: $error, failure: $failure));
+        });
 
         return $response;
     }

@@ -9,6 +9,7 @@ use TinyBlocks\Http\Code;
 use TinyBlocks\Http\ErrorHandler\ErrorHandlingSettings;
 use TinyBlocks\Http\ErrorHandler\ErrorPayload;
 use TinyBlocks\Http\ErrorHandler\Internal\ExceptionDetails;
+use TinyBlocks\Http\ErrorHandler\Internal\PreviousExceptions;
 
 final readonly class FallbackResponse implements ErrorResponse
 {
@@ -28,9 +29,11 @@ final readonly class FallbackResponse implements ErrorResponse
     public static function internalError(ErrorHandlingSettings $settings, Throwable $exception): FallbackResponse
     {
         return new FallbackResponse(
-            details: $settings->displayErrorDetails
-                ? ExceptionDetails::withTraceLines(exception: $exception)->toArray()
-                : [],
+            details: $settings->displayErrorDetails ? [
+                'reason' => $exception->getMessage(),
+                ...ExceptionDetails::withTraceLines(exception: $exception)->toArray(),
+                ...array_filter(['previous' => PreviousExceptions::of(exception: $exception)->located()])
+            ] : [],
             payload: FallbackPayload::of(status: Code::INTERNAL_SERVER_ERROR)
         );
     }

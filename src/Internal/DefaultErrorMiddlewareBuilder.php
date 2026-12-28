@@ -21,25 +21,23 @@ final class DefaultErrorMiddlewareBuilder implements ErrorMiddlewareBuilder
 {
     private Closure $message;
     private Closure $priority;
-    private bool $hasMapping = false;
     private ?LoggerInterface $logger = null;
-    private ExceptionMappingTable $mappings;
     private CompositeErrorReporter $reporter;
     private ErrorHandlingSettings $settings;
     private bool $fallbackOnUnmapped = true;
+    private ?ExceptionMappingTable $mappings = null;
 
     public function __construct()
     {
         $this->message = static fn(ErrorPayload $payload): string => $payload->message;
         $this->priority = ReportingPriority::from(...);
-        $this->mappings = ExceptionMappingTable::create();
         $this->reporter = CompositeErrorReporter::create();
         $this->settings = ErrorHandlingSettings::default();
     }
 
     public function build(): ErrorMiddleware
     {
-        if (!$this->hasMapping) {
+        if (is_null($this->mappings)) {
             throw new MappingNotConfigured(
                 message: 'No exception mapping was registered. Call withMapping or withMappings before building.'
             );
@@ -65,8 +63,8 @@ final class DefaultErrorMiddlewareBuilder implements ErrorMiddlewareBuilder
 
     public function withMapping(ExceptionMapping $mapping): ErrorMiddlewareBuilder
     {
-        $this->mappings = $this->mappings->mergedWith(other: $mapping->mappings());
-        $this->hasMapping = true;
+        $rules = $mapping->mappings();
+        $this->mappings = ($this->mappings?->mergedWith(other: $rules) ?? $rules);
 
         return $this;
     }

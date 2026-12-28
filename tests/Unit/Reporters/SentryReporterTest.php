@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Test\TinyBlocks\Http\ErrorHandler\Unit\Reporters;
 
+use DateTimeImmutable;
 use Exception;
 use GuzzleHttp\Psr7\ServerRequest;
 use LogicException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
@@ -17,13 +19,19 @@ use Sentry\Frame;
 use Sentry\SentrySdk;
 use Sentry\Severity;
 use Sentry\Stacktrace;
+use Sentry\State\HubInterface;
+use Sentry\State\Scope;
 use Sentry\UserDataBag;
 use Test\TinyBlocks\Http\ErrorHandler\Unit\ContextualException;
 use Test\TinyBlocks\Http\ErrorHandler\Unit\LoginHandler;
 use Test\TinyBlocks\Http\ErrorHandler\Unit\PrioritizedException;
 use Test\TinyBlocks\Http\ErrorHandler\Unit\RecordingSentry;
 use Test\TinyBlocks\Http\ErrorHandler\Unit\RoutingHandler;
+use Test\TinyBlocks\Http\ErrorHandler\Unit\TaggedName;
+use Test\TinyBlocks\Http\ErrorHandler\Unit\TaggedRegion;
+use Test\TinyBlocks\Http\ErrorHandler\Unit\TaggedStatus;
 use Test\TinyBlocks\Http\ErrorHandler\Unit\TaggingHandler;
+use Test\TinyBlocks\Http\ErrorHandler\Unit\UnavailableContext;
 use Test\TinyBlocks\Http\ErrorHandler\Unit\UnavailableExceptions;
 use Test\TinyBlocks\Http\ErrorHandler\Unit\UnmappedExceptions;
 use Test\TinyBlocks\Http\ErrorHandler\Unit\UnprocessableExceptions;
@@ -56,7 +64,34 @@ final class SentryReporterTest extends TestCase
 
     protected function tearDown(): void
     {
+        SentrySdk::endContext();
         ini_restore('zend.exception_ignore_args');
+    }
+
+    #[DataProvider('tagValuesDataProvider')]
+    public function testReportWhenATagIsNotTextThenTheEventIsSent(array $tags, array $expected): void
+    {
+        /** @Given a Sentry transport recording whatever the hub sends */
+        $sentry = new RecordingSentry();
+
+        /** @And an error whose exception carries the given tags */
+        $error = new ReportedError(
+            path: '/v1/orders',
+            method: 'GET',
+            status: Code::SERVICE_UNAVAILABLE,
+            priority: ReportingPriority::HIGH,
+            exception: new ContextualException(tags: $tags)
+        );
+
+        /** @When the error is reported */
+        SentryReporter::from(hub: $sentry->hub())->report(error: $error);
+
+        /** @Then the event has each tag that has a text, next to the ones of the library */
+        self::assertNotNull($sentry->sent);
+        self::assertSame(
+            array_replace($expected, ['status_code' => '503', 'error_mapped' => 'false']),
+            $sentry->sent->getTags()
+        );
     }
 
     public function testReportWhenServerErrorThenEventReachesSentry(): void
@@ -835,6 +870,39 @@ final class SentryReporterTest extends TestCase
         self::assertSame('404', $sentry->sent->getTags()['status_code']);
     }
 
+    public function testReportWhenEachRequestHasItsContextThenTheEventCarriesItsScope(): void
+    {
+        /** @Given a Sentry transport recording whatever the hub sends */
+        $sentry = new RecordingSentry();
+
+        /** @And its hub as the current one of a worker */
+        SentrySdk::setCurrentHub(hub: $sentry->hub());
+
+        /** @And a reporter wired when the worker started */
+        $reporter = SentryReporter::from(hub: SentrySdk::getCurrentHub());
+
+        /** @And a request served in a context of its own */
+        SentrySdk::startContext();
+
+        /** @And what that request left in the scope of its context */
+        SentrySdk::getCurrentHub()->configureScope(callback: static function (Scope $scope): void {
+            $scope->setTag(key: 'tenant', value: 'acme');
+        });
+
+        /** @When an error of that request is reported */
+        $reporter->report(error: new ReportedError(
+            path: '/v1/orders',
+            method: 'GET',
+            status: Code::SERVICE_UNAVAILABLE,
+            priority: ReportingPriority::HIGH,
+            exception: new RuntimeException('Down.')
+        ));
+
+        /** @Then the event has the scope of the request */
+        self::assertNotNull($sentry->sent);
+        self::assertSame('acme', $sentry->sent->getTags()['tenant']);
+    }
+
     public function testReportWhenPhpCollectsArgumentsThenNoFrameOfTheChainCarriesThem(): void
     {
         /** @Given a request */
@@ -863,6 +931,43 @@ final class SentryReporterTest extends TestCase
         ));
         self::assertNotEmpty($frames);
         self::assertSame([], array_filter(array_map(static fn(Frame $frame): array => $frame->getVars(), $frames)));
+    }
+
+    public function testReportWhenTheHubHasDefaultTagsThenTheExceptionAndTheRequestWin(): void
+    {
+        /** @Given a Sentry transport recording whatever the hub sends */
+        $sentry = new RecordingSentry();
+
+        /** @And the client of that hub sending default tags with every event */
+        $sentry->hub()->getClient()?->getOptions()->setTags(
+            tags: ['zone' => 'default', 'region' => 'default', 'service' => 'default']
+        );
+
+        /** @And an error whose request and exception refine two of them */
+        $error = new ReportedError(
+            path: '/v1/orders',
+            method: 'GET',
+            status: Code::SERVICE_UNAVAILABLE,
+            priority: ReportingPriority::HIGH,
+            exception: new ContextualException(tags: ['region' => 'exception']),
+            tags: ['zone' => 'request', 'region' => 'request']
+        );
+
+        /** @When the error is reported */
+        SentryReporter::from(hub: $sentry->hub())->report(error: $error);
+
+        /** @Then the default travels only where nobody refined it */
+        self::assertNotNull($sentry->sent);
+        self::assertEquals(
+            [
+                'zone'         => 'request',
+                'region'       => 'exception',
+                'service'      => 'default',
+                'status_code'  => '503',
+                'error_mapped' => 'false'
+            ],
+            $sentry->sent->getTags()
+        );
     }
 
     public function testReportWhenExceptionCarriesNoContextThenNothingIsAddedToTheEvent(): void
@@ -953,6 +1058,118 @@ final class SentryReporterTest extends TestCase
         );
     }
 
+    public function testReportWhenTheRequestAndTheExceptionTagANumberThenTheExceptionWins(): void
+    {
+        /** @Given a layer tagging a number the exception also carries */
+        $handler = new TaggingHandler(
+            key: '404',
+            value: 'request',
+            failure: new ContextualException(tags: ['404' => 'exception'])
+        );
+
+        /** @And a Sentry transport recording whatever the hub sends */
+        $sentry = new RecordingSentry();
+
+        /** @And a middleware reporting to that hub */
+        $middleware = ErrorMiddleware::create()
+            ->withMapping(mapping: new UnavailableExceptions())
+            ->withReporter(reporter: SentryReporter::from(hub: $sentry->hub()))
+            ->build();
+
+        /** @When the middleware processes a request */
+        $middleware->process(new ServerRequest('GET', '/v1/orders'), $handler);
+
+        /** @Then the number is still the name of the tag, with the value of the exception */
+        self::assertNotNull($sentry->sent);
+        self::assertEquals(
+            [
+                '404'          => 'exception',
+                'status_code'  => '500',
+                'error_mapped' => 'false'
+            ],
+            $sentry->sent->getTags()
+        );
+    }
+
+    #[DataProvider('paddedDsnDataProvider')]
+    public function testInitializedWithWhenTheDsnHasWhiteSpaceAroundItThenTheProjectIsKept(string $dsn): void
+    {
+        /** @Given the DSN of a project, as a secret read from a file gives it */
+
+        /** @When a reporter is built from it */
+        SentryReporter::initializedWith(dsn: $dsn, release: '', environment: 'production');
+
+        /** @Then the reports go to that project */
+        self::assertSame(
+            'https://examplePublicKey@o0.ingest.sentry.io/1',
+            (string)SentrySdk::getCurrentHub()->getClient()?->getOptions()->getDsn()
+        );
+    }
+
+    public function testReportWhenTheExceptionHasNoTextForATagThenTheOneOfTheRequestTravels(): void
+    {
+        /** @Given a Sentry transport recording whatever the hub sends */
+        $sentry = new RecordingSentry();
+
+        /** @And an error whose request has a tag that the exception leaves empty */
+        $error = new ReportedError(
+            path: '/v1/orders',
+            method: 'GET',
+            status: Code::SERVICE_UNAVAILABLE,
+            priority: ReportingPriority::HIGH,
+            exception: new ContextualException(tags: ['tenant' => null]),
+            tags: ['tenant' => 'acme']
+        );
+
+        /** @When the error is reported */
+        SentryReporter::from(hub: $sentry->hub())->report(error: $error);
+
+        /** @Then the event has the tag of the request */
+        self::assertNotNull($sentry->sent);
+        self::assertSame('acme', $sentry->sent->getTags()['tenant']);
+    }
+
+    public function testReportWhenNoHubHasAClientThenTheErrorStillReachesTheOneOfTheReporter(): void
+    {
+        /** @Given a current hub with no client */
+        SentrySdk::init();
+
+        /** @And another hub with no client that expects the error */
+        $hub = $this->createMock(HubInterface::class);
+        $hub->expects(self::once())->method('withScope');
+
+        /** @When an error is reported to that hub */
+        SentryReporter::from(hub: $hub)->report(error: new ReportedError(
+            path: '/v1/orders',
+            method: 'GET',
+            status: Code::SERVICE_UNAVAILABLE,
+            priority: ReportingPriority::HIGH,
+            exception: new RuntimeException('Down.')
+        ));
+    }
+
+    public function testReportWhenTheExceptionCannotNameItsTagsThenTheOnesOfTheRequestTravel(): void
+    {
+        /** @Given a layer tagging the request, and an exception that cannot name its own tags */
+        $handler = new TaggingHandler(key: 'tenant', value: 'acme', failure: new UnavailableContext());
+
+        /** @And a Sentry transport recording whatever the hub sends */
+        $sentry = new RecordingSentry();
+
+        /** @And a middleware reporting to that hub */
+        $middleware = ErrorMiddleware::create()
+            ->withMapping(mapping: new UnavailableExceptions())
+            ->withReporter(reporter: SentryReporter::from(hub: $sentry->hub()))
+            ->build();
+
+        /** @When the middleware processes a request */
+        $middleware->process(new ServerRequest('GET', '/v1/orders'), $handler);
+
+        /** @Then the event is sent with the tag of the request */
+        self::assertNotNull($sentry->sent);
+        self::assertSame('acme', $sentry->sent->getTags()['tenant']);
+    }
+
     public function testInitializedWithWhenTheSdkGathersTheRequestAndTheUserThenNeitherIsSent(): void
     {
         /** @Given a reporter built from the deployment values */
@@ -1014,5 +1231,45 @@ final class SentryReporterTest extends TestCase
         /** @Then the one that describes this failure beats the one that describes the request */
         self::assertNotNull($sentry->sent);
         self::assertSame('payment', $sentry->sent->getTags()['service']);
+    }
+
+    public static function paddedDsnDataProvider(): array
+    {
+        return [
+            'Space around'            => ['dsn' => ' https://examplePublicKey@o0.ingest.sentry.io/1 '],
+            'Line feed at the end'    => ['dsn' => "https://examplePublicKey@o0.ingest.sentry.io/1\n"],
+            'Windows line at the end' => ['dsn' => "https://examplePublicKey@o0.ingest.sentry.io/1\r\n"]
+        ];
+    }
+
+    public static function tagValuesDataProvider(): array
+    {
+        return [
+            'Date'                   => ['tags' => ['due' => new DateTimeImmutable()], 'expected' => []],
+            'List'                   => ['tags' => ['carrier'], 'expected' => ['carrier']],
+            'Null'                   => ['tags' => ['tenant' => null], 'expected' => []],
+            'True'                   => ['tags' => ['retried' => true], 'expected' => ['retried' => 'true']],
+            'Array'                  => ['tags' => ['ids' => [1, 2]], 'expected' => []],
+            'False'                  => ['tags' => ['retried' => false], 'expected' => ['retried' => 'false']],
+            'Float'                  => ['tags' => ['ratio' => 1.5], 'expected' => ['ratio' => '1.5']],
+            'Integer'                => ['tags' => ['order' => 42], 'expected' => ['order' => '42']],
+            'Pure enum'              => [
+                'tags'     => ['region' => TaggedRegion::SOUTH],
+                'expected' => ['region' => 'SOUTH']
+            ],
+            'Stringable'             => [
+                'tags'     => ['service' => new TaggedName(name: 'carrier')],
+                'expected' => ['service' => 'carrier']
+            ],
+            'Backed enum'            => [
+                'tags'     => ['outcome' => TaggedStatus::REFUSED],
+                'expected' => ['outcome' => 'refused']
+            ],
+            'Numeric name'           => ['tags' => ['404' => 'yes'], 'expected' => ['404' => 'yes']],
+            'Stringable that throws' => [
+                'tags'     => ['service' => new TaggedName(name: null), 'tenant' => 'acme'],
+                'expected' => ['tenant' => 'acme']
+            ]
+        ];
     }
 }

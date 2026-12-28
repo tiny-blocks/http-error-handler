@@ -5,12 +5,16 @@ declare(strict_types=1);
 namespace TinyBlocks\Http\ErrorHandler;
 
 /**
- * Flags controlling logging behavior and the verbosity of error responses produced by
+ * Settings controlling the logging, the verbosity, and the format of the error responses produced by
  * {@see ErrorMiddleware}.
+ *
+ * <p>The format is {@see ErrorFormat::CODE_AND_MESSAGE} until {@see ErrorHandlingSettings::withFormat()} names another
+ * one.</p>
  */
 final readonly class ErrorHandlingSettings
 {
     private function __construct(
+        public ErrorFormat $format,
         public bool $logErrors,
         public bool $logErrorDetails,
         public bool $displayErrorDetails
@@ -23,8 +27,9 @@ final readonly class ErrorHandlingSettings
      * @param bool $logErrors Whether to enable error logging when a logger is provided.
      * @param bool $logErrorDetails Whether to include file, line, and trace in the log context. The trace names the
      *                              functions and never their arguments.
-     * @param bool $displayErrorDetails Whether to include exception class, file, line, and trace in the response body.
-     *                                  The trace names the functions and never their arguments.
+     * @param bool $displayErrorDetails Whether to include the exception in the generic 500 response, with its message,
+     *                                  class, file, line, trace, and previous exceptions. The trace names the
+     *                                  functions and never their arguments.
      * @return ErrorHandlingSettings The configured settings instance.
      */
     public static function from(
@@ -33,6 +38,7 @@ final readonly class ErrorHandlingSettings
         bool $displayErrorDetails
     ): ErrorHandlingSettings {
         return new ErrorHandlingSettings(
+            format: ErrorFormat::CODE_AND_MESSAGE,
             logErrors: $logErrors,
             logErrorDetails: $logErrorDetails,
             displayErrorDetails: $displayErrorDetails
@@ -51,5 +57,16 @@ final readonly class ErrorHandlingSettings
             logErrorDetails: false,
             displayErrorDetails: false
         );
+    }
+
+    /**
+     * Returns a copy of the ErrorHandlingSettings with the format replaced.
+     *
+     * @param ErrorFormat $format The format of the body of every error response.
+     * @return ErrorHandlingSettings The settings carrying the format.
+     */
+    public function withFormat(ErrorFormat $format): ErrorHandlingSettings
+    {
+        return clone($this, ['format' => $format]);
     }
 }

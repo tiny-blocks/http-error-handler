@@ -18,7 +18,9 @@ use TinyBlocks\Http\ErrorHandler\ErrorHandlingSettings;
 use TinyBlocks\Http\ErrorHandler\ErrorMiddleware;
 use TinyBlocks\Http\ErrorHandler\ExceptionMapping;
 use TinyBlocks\Http\ErrorHandler\ExceptionMappingTable;
+use TinyBlocks\Http\ErrorHandler\Exceptions\HttpHeaderMalformed;
 use TinyBlocks\Http\ErrorHandler\Exceptions\MappingNotConfigured;
+use TinyBlocks\Http\ErrorHandler\MappedError;
 
 final class ErrorMiddlewareTest extends TestCase
 {
@@ -35,6 +37,43 @@ final class ErrorMiddlewareTest extends TestCase
 
         /** @And display error details should be disabled by default */
         self::assertFalse($settings->displayErrorDetails);
+    }
+
+    public function testWithMappingThenTheTableIsReadAtOnce(): void
+    {
+        /** @Given a mapping counting how often its table is read */
+        $mapping = new CountingExceptions();
+
+        /** @When the mapping is registered, before anything is built */
+        ErrorMiddleware::create()->withMapping(mapping: $mapping);
+
+        /** @Then its table was read */
+        self::assertSame(1, $mapping->readings);
+    }
+
+    public function testBuildWhenTheBuilderIsClonedThenTheBaseIsUnchanged(): void
+    {
+        /** @Given a request */
+        $request = new ServerRequest('GET', '/v1/orders');
+
+        /** @And a builder two middlewares start from */
+        $base = ErrorMiddleware::create()->withMapping(mapping: new UnmappedExceptions());
+
+        /** @And a clone of it displaying the details */
+        (clone $base)->withSettings(settings: ErrorHandlingSettings::from(
+            logErrors: false,
+            logErrorDetails: false,
+            displayErrorDetails: true
+        ));
+
+        /** @When the middleware of the base handles an exception */
+        $actual = $base->build()->process($request, new ThrowingHandler(exception: new RuntimeException('Down.')));
+
+        /** @Then the body has no details */
+        self::assertSame(
+            '{"code":"INTERNAL_ERROR","message":"An unexpected error occurred."}',
+            (string)$actual->getBody()
+        );
     }
 
     public function testProcessWhenHandlerSucceedsThenResponsePassesThrough(): void
@@ -117,6 +156,32 @@ final class ErrorMiddlewareTest extends TestCase
 
         /** @When the middleware processes the request */
         $middleware->process($request, $handler);
+    }
+
+    public function testProcessWhenSeveralErrorsAreHandledThenTheTableIsReadOnce(): void
+    {
+        /** @Given a request */
+        $request = new ServerRequest('GET', '/v1/orders');
+
+        /** @And a mapping counting how often its table is read */
+        $mapping = new CountingExceptions();
+
+        /** @And a middleware configured with it */
+        $middleware = ErrorMiddleware::create()->withMapping(mapping: $mapping)->build();
+
+        /** @And a handler that fails */
+        $handler = new ThrowingHandler(exception: new RuntimeException('Down.'));
+
+        /** @When the middleware handles that failure twice */
+        $first = $middleware->process($request, $handler);
+        $second = $middleware->process($request, $handler);
+
+        /** @Then both are answered by the rule */
+        self::assertSame(Code::SERVICE_UNAVAILABLE->value, $first->getStatusCode());
+        self::assertSame(Code::SERVICE_UNAVAILABLE->value, $second->getStatusCode());
+
+        /** @And the table was read only when the mapping was registered */
+        self::assertSame(1, $mapping->readings);
     }
 
     public function testProcessWhenLogErrorsDisabledAndHandlerThrowsThenNoLogging(): void
@@ -250,6 +315,26 @@ final class ErrorMiddlewareTest extends TestCase
 
         /** @And the Retry-After header should be included in the response */
         self::assertSame('60', $actual->getHeaderLine('Retry-After'));
+    }
+
+    public function testWithMappingWhenAHeaderIsMalformedThenHttpHeaderMalformedIsThrown(): void
+    {
+        /** @Given a mapping whose rule carries a header broken across lines */
+        $mapping = new class implements ExceptionMapping {
+            public function mappings(): ExceptionMappingTable
+            {
+                return ExceptionMappingTable::create()
+                    ->when(exceptionClass: RuntimeException::class)
+                    ->mapsTo(code: 'BUSY', status: 503, message: 'Busy.', headers: ['Retry-After' => "1\r\n"]);
+            }
+        };
+
+        /** @Then the wrong rule fails while the middleware is configured */
+        $this->expectException(HttpHeaderMalformed::class);
+        $this->expectExceptionMessage('HTTP header <Retry-After> is malformed.');
+
+        /** @When the mapping is registered */
+        ErrorMiddleware::create()->withMapping(mapping: $mapping);
     }
 
     public function testProcessWhenHandlerThrowsAndCorrelationIdPresentThenLoggerIsCorrelated(): void
@@ -530,6 +615,25 @@ final class ErrorMiddlewareTest extends TestCase
 
         /** @And the body carries the later mapping's code */
         self::assertSame('INVALID_CONTEXT', json_decode((string)$actual->getBody(), true)['code']);
+    }
+
+    public function testProcessWhenMappingsComposeAndBothMatchThenTheEarlierOneResolvesTheException(): void
+    {
+        /** @Given a request */
+        $request = new ServerRequest('POST', '/orders');
+
+        /** @And a middleware composing two mappings that describe the same exception */
+        $middleware = ErrorMiddleware::create()
+            ->withMappings(new UnavailableExceptions(), new ResolvedExceptions(
+                mapped: new MappedError(code: 'RUNTIME_FAILURE', status: 409, message: 'A runtime failure occurred.')
+            ))
+            ->build();
+
+        /** @When the middleware handles that exception */
+        $actual = $middleware->process($request, new ThrowingHandler(exception: new RuntimeException('Down.')));
+
+        /** @Then the earlier mapping resolves it */
+        self::assertSame(Code::SERVICE_UNAVAILABLE->value, $actual->getStatusCode());
     }
 
     public function testProcessWhenLoggerProvidedAndLogErrorsEnabledAndHandlerThrowsThenErrorIsLogged(): void

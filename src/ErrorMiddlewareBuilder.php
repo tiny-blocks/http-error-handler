@@ -13,6 +13,9 @@ use TinyBlocks\Http\ErrorHandler\Exceptions\MappingNotConfigured;
 /**
  * Fluent builder that assembles an {@see ErrorMiddleware} from a logger, exception mappings, error reporters,
  * settings, and the rules deciding the message a response answers with and the priority an error carries.
+ *
+ * <p>Every <code>with*</code> method changes this builder and returns it, never a copy. To configure a second
+ * middleware from the same base, clone the builder first.</p>
  */
 interface ErrorMiddlewareBuilder
 {
@@ -25,20 +28,20 @@ interface ErrorMiddlewareBuilder
     public function build(): ErrorMiddleware;
 
     /**
-     * Returns a builder configured with the given logger.
+     * Sets the logger of this builder.
      *
-     * <p>A failure thrown by the logger is discarded, so it can never affect the response.</p>
+     * <p>A failure thrown by the logger goes to the PHP error log, so it can never affect the response.</p>
      *
      * @param LoggerInterface|null $logger The logger to use for error logging, or <code>null</code> to disable logging.
-     * @return ErrorMiddlewareBuilder The configured builder.
+     * @return ErrorMiddlewareBuilder This same builder.
      */
     public function withLogger(?LoggerInterface $logger): ErrorMiddlewareBuilder;
 
     /**
-     * Returns a builder with the given exception mapping registered.
+     * Registers the given exception mapping in this builder, after the ones already registered.
      *
      * @param ExceptionMapping $mapping The exception mapping to register.
-     * @return ErrorMiddlewareBuilder The configured builder.
+     * @return ErrorMiddlewareBuilder This same builder.
      */
     public function withMapping(ExceptionMapping $mapping): ErrorMiddlewareBuilder;
 
@@ -52,15 +55,15 @@ interface ErrorMiddlewareBuilder
      *
      * @param Closure(ErrorPayload, ServerRequestInterface): string $resolver The rule naming the message to answer
      *                                                                       with.
-     * @return ErrorMiddlewareBuilder The configured builder.
+     * @return ErrorMiddlewareBuilder This same builder.
      */
     public function withMessage(Closure $resolver): ErrorMiddlewareBuilder;
 
     /**
-     * Returns a builder with the given exception mappings registered.
+     * Registers the given exception mappings in this builder, after the ones already registered.
      *
      * @param ExceptionMapping ...$mappings The exception mappings to register.
-     * @return ErrorMiddlewareBuilder The configured builder.
+     * @return ErrorMiddlewareBuilder This same builder.
      */
     public function withMappings(ExceptionMapping ...$mappings): ErrorMiddlewareBuilder;
 
@@ -73,37 +76,37 @@ interface ErrorMiddlewareBuilder
      *
      * @param Closure(?MappedError, Code): ReportingPriority $resolver The rule naming the priority an error
      *                                                              justifies.
-     * @return ErrorMiddlewareBuilder The configured builder.
+     * @return ErrorMiddlewareBuilder This same builder.
      */
     public function withPriority(Closure $resolver): ErrorMiddlewareBuilder;
 
     /**
-     * Returns a builder with the given error reporter registered.
+     * Registers the given error reporter in this builder, after the ones already registered.
      *
      * <p>Reporters are optional, and the method may be called more than once to register several of
      * them, so one application can report to an error tracking service, a metrics backend, and an
      * audit trail at once. Each one is notified after the response has been produced and the log
-     * entry emitted, and a failure thrown by one of them is discarded, so it can never affect the
-     * response.</p>
+     * entry emitted, and a failure thrown by one of them goes to the PHP error log, so it can never
+     * affect the response.</p>
      *
      * @param ErrorReporter $reporter The reporter notified when an error is handled.
-     * @return ErrorMiddlewareBuilder The configured builder.
+     * @return ErrorMiddlewareBuilder This same builder.
      */
     public function withReporter(ErrorReporter $reporter): ErrorMiddlewareBuilder;
 
     /**
-     * Returns a builder configured with the given error handling settings.
+     * Sets the error handling settings of this builder.
      *
      * @param ErrorHandlingSettings $settings The settings controlling error display and logging behavior.
-     * @return ErrorMiddlewareBuilder The configured builder.
+     * @return ErrorMiddlewareBuilder This same builder.
      */
     public function withSettings(ErrorHandlingSettings $settings): ErrorMiddlewareBuilder;
 
     /**
-     * Returns a builder configured with the fallback behavior for unmapped exceptions.
+     * Sets the fallback behavior of this builder for unmapped exceptions.
      *
      * @param bool $fallbackOnUnmapped Whether to return a fallback response when no mapping matches.
-     * @return ErrorMiddlewareBuilder The configured builder.
+     * @return ErrorMiddlewareBuilder This same builder.
      */
     public function withFallbackOnUnmapped(bool $fallbackOnUnmapped): ErrorMiddlewareBuilder;
 }

@@ -16,8 +16,12 @@ use Sentry\Event;
  * context, which {@see SentryScope} writes. The arguments of the stack frames leave with them, because
  * the hook also runs for what the SDK captures outside the reporter.</p>
  */
-final readonly class SentryPrivacy
+final class SentryPrivacy
 {
+    private function __construct()
+    {
+    }
+
     public static function strip(Event $event): Event
     {
         $event->setUser(user: null);
