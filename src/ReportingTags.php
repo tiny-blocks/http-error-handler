@@ -68,6 +68,8 @@ final class ReportingTags
     /**
      * Everything recorded so far.
      *
+     * <p>PHP turns a name that is a whole number, such as <code>404</code>, into an <code>int</code> key.</p>
+     *
      * @return array<string, string> Entries keyed by name, empty when nothing was recorded.
      */
     public function toArray(): array

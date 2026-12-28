@@ -7,8 +7,12 @@ namespace TinyBlocks\Http\ErrorHandler\Internal\Response;
 use Throwable;
 use TinyBlocks\Http\Code;
 
-final readonly class ClientErrorStatus
+final class ClientErrorStatus
 {
+    private function __construct()
+    {
+    }
+
     public static function from(Throwable $exception): ?Code
     {
         $declaredCode = $exception->getCode();

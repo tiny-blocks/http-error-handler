@@ -14,9 +14,12 @@ parameters:
         # Constructor parameter holds the accumulated tags; PHPDoc is prohibited on constructors.
         - identifier: missingType.iterableValue
           path: src/ReportedError.php
-        # Tag values reach the provider untyped, because ReportedError cannot annotate the array they come from.
-        - identifier: argument.type
+        # Assembled tags; PHPDoc is prohibited inside src/Internal/.
+        - identifier: missingType.iterableValue
           path: src/Internal/Reporting/SentryTags.php
+        # The tags reach the event untyped; root cause is the same as above.
+        - identifier: argument.type
+          path: src/Reporters/SentryReporter.php
         # Header values reach the response untyped; root cause is the same as the MappedError entry above.
         - identifier: argument.type
           path: src/Internal/Response/RenderedResponse.php
@@ -35,9 +38,9 @@ parameters:
         # Trace lines and the assembled detail map; PHPDoc is prohibited inside src/Internal/.
         - identifier: missingType.iterableValue
           path: src/Internal/ExceptionDetails.php
-        # Header map arrives from the MappedError constructor; PHPDoc is prohibited inside src/Internal/.
+        # Body entries come from the payload and the rule; PHPDoc is prohibited inside src/Internal/.
         - identifier: missingType.iterableValue
-          path: src/Internal/Response/ResponseHeaders.php
+          path: src/Internal/Response/ErrorBody.php
         # Assembled log context; PHPDoc is prohibited inside src/Internal/.
         - identifier: missingType.iterableValue
           path: src/Internal/LogContext.php
@@ -68,6 +71,18 @@ parameters:
         # Values the data providers feed to the tests; PHPDoc is prohibited inside tests/.
         - identifier: missingType.iterableValue
           path: tests/Unit/ErrorBodyTest.php
+        # Values the data provider feeds to the test; PHPDoc is prohibited inside tests/.
+        - identifier: missingType.iterableValue
+          path: tests/Unit/ErrorFormatTest.php
+        # Failures the data provider feeds to the test; PHPDoc is prohibited inside tests/.
+        - identifier: missingType.iterableValue
+          path: tests/Unit/ErrorReporterTest.php
+        # Tags the data provider feeds to the test; PHPDoc is prohibited inside tests/.
+        - identifier: missingType.iterableValue
+          path: tests/Unit/Reporters/SentryReporterTest.php
+        # Types the data provider feeds to the test; PHPDoc is prohibited inside tests/.
+        - identifier: missingType.iterableValue
+          path: tests/Unit/Internal/StaticSurfaceTest.php
         # The replayed map cannot be narrowed without the constructor tag; root cause is the same as above.
         - identifier: return.type
           path: tests/Unit/ContextualException.php

@@ -25,7 +25,7 @@ final readonly class ExceptionDetails
     public function toArray(): array
     {
         return [
-            'exception' => $this->exception::class,
+            'exception' => get_debug_type($this->exception),
             'file'      => $this->exception->getFile(),
             'line'      => $this->exception->getLine(),
             'trace'     => $this->trace

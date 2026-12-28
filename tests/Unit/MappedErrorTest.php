@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Test\TinyBlocks\Http\ErrorHandler\Unit;
 
+use GuzzleHttp\Psr7\Uri;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
+use TinyBlocks\Http\Code;
 use TinyBlocks\Http\ErrorHandler\Exceptions\HttpHeaderMalformed;
 use TinyBlocks\Http\ErrorHandler\Exceptions\HttpStatusOutOfRange;
 use TinyBlocks\Http\ErrorHandler\MappedError;
@@ -29,6 +32,15 @@ final class MappedErrorTest extends TestCase
         self::assertSame($headers, $error->headers);
     }
 
+    public function testConstructionWhenStatusIsACodeThenTheStatusIsItsNumber(): void
+    {
+        /** @When constructing a MappedError from a case of the enum */
+        $error = new MappedError(code: 'ERR', status: Code::NOT_FOUND, message: 'An error occurred.');
+
+        /** @Then the status is the number of that case */
+        self::assertSame(404, $error->status);
+    }
+
     public function testConstructionWhenHeadersAreOmittedThenDefaultsToEmptyArray(): void
     {
         /** @When constructing a MappedError without providing headers */
@@ -48,6 +60,18 @@ final class MappedErrorTest extends TestCase
 
         /** @Then the multi-value header should be preserved */
         self::assertSame($headers, $error->headers);
+    }
+
+    public function testConstructionWhenHeaderValueIsNotTextThenTheHeaderHoldsItsText(): void
+    {
+        /** @Given a header holding an object that has a text, and another one holding an enum */
+        $headers = ['Link' => new Uri('https://example.com/terms'), 'X-Status' => Code::BAD_GATEWAY];
+
+        /** @When constructing a MappedError with those headers */
+        $error = new MappedError(code: 'ERR', status: 422, message: 'An error occurred.', headers: $headers);
+
+        /** @Then the headers hold what the response sends */
+        self::assertSame(['Link' => 'https://example.com/terms', 'X-Status' => 502], $error->headers);
     }
 
     public function testConstructionWhenStatusIsAtLowerBoundaryThenNoExceptionIsThrown(): void
@@ -72,6 +96,16 @@ final class MappedErrorTest extends TestCase
 
         /** @Then it should be created successfully with the expected status */
         self::assertSame(511, $error->status);
+    }
+
+    public function testConstructionWhenCodeIsNotAnErrorThenHttpStatusOutOfRangeIsThrown(): void
+    {
+        /** @Then an exception indicating the status is out of range should be thrown */
+        $this->expectException(HttpStatusOutOfRange::class);
+        $this->expectExceptionMessage('HTTP status <200> is not a known HTTP error status.');
+
+        /** @When constructing a MappedError from a case that describes a success */
+        new MappedError(code: 'ERR', status: Code::OK, message: 'An error occurred.');
     }
 
     #[DataProvider('trailersOnlyTeHeadersProvider')]
@@ -149,8 +183,9 @@ final class MappedErrorTest extends TestCase
     {
         /** @Given a connection-specific header, which HTTP/2 and HTTP/3 treat as a malformed response */
 
-        /** @Then a malformed header exception should be thrown */
+        /** @Then a malformed header exception says that the header belongs to the connection */
         $this->expectException(HttpHeaderMalformed::class);
+        $this->expectExceptionMessageMatches('/^HTTP header <[A-Za-z-]+> belongs to the connection\.$/');
 
         /** @When constructing a MappedError with that header */
         new MappedError(code: 'ERR', status: 503, message: 'An error occurred.', headers: $headers);
@@ -174,6 +209,19 @@ final class MappedErrorTest extends TestCase
 
         /** @When constructing a MappedError below the lower boundary */
         new MappedError(code: 'ERR', status: 399, message: 'msg');
+    }
+
+    public function testConstructionWhenTheTextOfAnObjectIsMalformedThenHttpHeaderMalformedIsThrown(): void
+    {
+        /** @Given a header holding an object whose text breaks the field across lines */
+        $headers = ['X-Note' => new RuntimeException("a\r\nX-Injected: 1")];
+
+        /** @Then a malformed header exception should be thrown */
+        $this->expectException(HttpHeaderMalformed::class);
+        $this->expectExceptionMessage('HTTP header <X-Note> is malformed.');
+
+        /** @When constructing a MappedError with that header */
+        new MappedError(code: 'ERR', status: 422, message: 'An error occurred.', headers: $headers);
     }
 
     public function testConstructionWhenMultiValueHeaderCarriesMalformedValueThenHttpHeaderMalformedIsThrown(): void

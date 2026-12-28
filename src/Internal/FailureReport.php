@@ -9,8 +9,12 @@ use TinyBlocks\Http\Code;
 use TinyBlocks\Http\ErrorHandler\ReportedError;
 use TinyBlocks\Http\ErrorHandler\ReportingPriority;
 
-final readonly class FailureReport
+final class FailureReport
 {
+    private function __construct()
+    {
+    }
+
     public static function of(ReportedError $error, Throwable $failure): ReportedError
     {
         return new ReportedError(

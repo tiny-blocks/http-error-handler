@@ -42,7 +42,7 @@
         "ergebnis/composer-normalize": "^2.54",
         "guzzlehttp/psr7": "^3.2",
         "infection/infection": "^0.35",
-        "phpstan/phpstan": "^2.3",
+        "phpstan/phpstan": "^2.4",
         "phpunit/phpunit": "^13.4",
         "sentry/sentry": "^4.34",
         "slevomat/coding-standard": "^8.31",
@@ -50,7 +50,7 @@
         "squizlabs/php_codesniffer": "^4.0"
     },
     "suggest": {
-        "sentry/sentry": "Required to use SentryReporter (^4.0)."
+        "sentry/sentry": "Required to use SentryReporter, which needs version 4 (^4.0)."
     },
     "minimum-stability": "stable",
     "prefer-stable": true,
@@ -61,8 +61,11 @@
     },
     "autoload-dev": {
         "psr-4": {
-            "Test\\TinyBlocks\\Http\\ErrorHandler\\Unit\\": "tests/Unit/"
-        }
+            "Test\\TinyBlocks\\Http\\ErrorHandler\\": "tests/"
+        },
+        "files": [
+            "tests/Unit/Reporters/Overrides/process.php"
+        ]
     },
     "config": {
         "allow-plugins": {

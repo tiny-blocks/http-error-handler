@@ -6,9 +6,13 @@ namespace TinyBlocks\Http\ErrorHandler\Internal\Reporting;
 
 use Sentry\Event;
 
-final readonly class SentryStackTraces
+final class SentryStackTraces
 {
     private const string PRINTED_TRACE = '/\nStack trace:(?:\n#\d++ .*+)++/';
+
+    private function __construct()
+    {
+    }
 
     public static function withoutArguments(Event $event): Event
     {

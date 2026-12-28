@@ -23,6 +23,7 @@
         - [withPriority](#withpriority)
         - [withFallbackOnUnmapped](#withfallbackonunmapped)
     + [Answering](#answering)
+        - [withFormat](#withformat)
         - [Unmapped exceptions](#unmapped-exceptions)
         - [When a rule throws](#when-a-rule-throws)
     + [Logging](#logging)
@@ -32,6 +33,7 @@
         - [Correlation identifier](#correlation-identifier)
     + [Reporting](#reporting)
         - [ErrorReporter](#errorreporter)
+        - [DeferredErrorReporter](#deferrederrorreporter)
         - [ReportedError](#reportederror)
         - [ReportingFilter](#reportingfilter)
         - [ReportingContext](#reportingcontext)
@@ -137,11 +139,11 @@ specific ones first. The table is read once, when the middleware is configured.
 
 Open a rule by saying which exceptions it matches.
 
-| Method                           | Matches                                      |
-|----------------------------------|----------------------------------------------|
-| `when(exceptionClass:)`          | Exactly the class given, not its subclasses. |
-| `whenAny(exceptionClasses:)`     | Exactly one of the classes of a list.        |
-| `whenSubclassOf(baseException:)` | The class given and every subclass.          |
+| Method                           | Matches                                                |
+|----------------------------------|--------------------------------------------------------|
+| `when(exceptionClass:)`          | Exactly the class given, not its subclasses.           |
+| `whenAny(exceptionClasses:)`     | Exactly one of the classes of a list.                  |
+| `whenSubclassOf(baseException:)` | The class or interface given, and everything below it. |
 
 ```php
 $rule = ExceptionMappingTable::create()->whenAny(exceptionClasses: [LengthException::class, RangeException::class]);
@@ -150,7 +152,8 @@ $table = $rule->mapsTo(code: 'INVALID_INPUT', status: 400, message: 'The request
 
 #### mapsTo
 
-Closes a rule with a fixed answer. It also takes `headers`.
+Closes a rule with a fixed answer. The `status` is a number or a case of `TinyBlocks\Http\Code`, and `headers` is
+optional.
 
 ```php
 $rule = ExceptionMappingTable::create()->when(exceptionClass: RuntimeException::class);
@@ -223,7 +226,7 @@ final readonly class UserExceptionMapping implements ExceptionMapping
 # {"code":"USER_IS_INVALID","message":"The user is not valid.","errors":{"email":"The address has no domain."}}
 ```
 
-A detail named `code` or `message` is not written.
+A detail never replaces the code, the message, or the status of the body.
 
 #### mapTo
 
@@ -248,7 +251,8 @@ $table = new OrderExceptionMapping()->mappings()->mergedWith(other: $defaults);
 
 ### Configuring
 
-`ErrorMiddleware::create()` returns the builder. Only a mapping is required.
+`ErrorMiddleware::create()` returns the builder. Only a mapping is required. Each method changes the builder itself, so
+call `create()` again, or `clone` the builder, to configure a second middleware.
 
 #### withMapping and withMappings
 
@@ -286,11 +290,11 @@ $builder = ErrorMiddleware::create()->withLogger(logger: $logger);
 
 Sets what is logged and shown. When it is omitted, every flag is `false`, as in `ErrorHandlingSettings::default()`.
 
-| Flag                  | Effect                                                                               |
-|-----------------------|--------------------------------------------------------------------------------------|
-| `logErrors`           | Logs every handled error.                                                            |
-| `logErrorDetails`     | Adds the file, line, and trace to the entry.                                         |
-| `displayErrorDetails` | Adds the class, file, line, and trace to the generic `500` that the client receives. |
+| Flag                  | Effect                                                                                    |
+|-----------------------|-------------------------------------------------------------------------------------------|
+| `logErrors`           | Logs every handled error.                                                                 |
+| `logErrorDetails`     | Adds the file, line, and trace to the entry.                                              |
+| `displayErrorDetails` | Adds `reason`, `exception`, `file`, `line`, `trace`, and `previous` to the generic `500`. |
 
 ```php
 $settings = ErrorHandlingSettings::from(logErrors: true, logErrorDetails: true, displayErrorDetails: false);
@@ -332,7 +336,20 @@ $builder = ErrorMiddleware::create()->withFallbackOnUnmapped(fallbackOnUnmapped:
 
 ### Answering
 
-The client always receives a `code` and a `message` in JSON, whatever fails.
+The client always receives JSON, whatever fails. It has a `code` and a `message` unless you choose another format.
+
+#### withFormat
+
+Changes the body to another format. `ErrorFormat::PROBLEM_DETAILS` answers every error as `application/problem+json`,
+the format of RFC 9457, with the message in `detail`. A rule sets its own `type` and `title` with
+[withDetails](#withdetails).
+
+```php
+$settings = ErrorHandlingSettings::default()->withFormat(format: ErrorFormat::PROBLEM_DETAILS);
+$builder = ErrorMiddleware::create()->withSettings(settings: $settings);
+# The order of the main example is answered with {"code":"ORDER_NOT_FOUND","status":404,
+# "detail":"The order does not exist.","type":"about:blank","title":"Not Found"}
+```
 
 #### Unmapped exceptions
 
@@ -341,8 +358,10 @@ The client always receives a `code` and a `message` in JSON, whatever fails.
 | Its code is a known 4xx        | That status, such as `404 {"code":"NOT_FOUND","message":"Not Found."}`    |
 | Any other, a 5xx code included | `500 {"code":"INTERNAL_ERROR","message":"An unexpected error occurred."}` |
 
-The first row covers the routing exceptions of a framework, which need no rule. A `405` has the `Allow` header when the
-exception has `getAllowedMethods()`, as the one of Slim does. A rule that answers `405` without that header gets it too.
+The first row covers the routing exceptions whose code is the status, as the ones of Slim, which need no rule. A
+framework that keeps the status in `getStatusCode()` needs a rule for its base exception. A `405` has the `Allow` header
+when the exception has `getAllowedMethods()`, as the one of Slim does. A rule that answers `405` without that header
+gets it too.
 
 **Map the exceptions of your HTTP client.** It may use the status of the other service as the code of its exception. A
 `401` caused by an expired credential of yours would then tell your caller that they are not authenticated.
@@ -351,13 +370,13 @@ exception has `getAllowedMethods()`, as the one of Slim does. A rule that answer
 
 The client still gets an answer when your own code fails while an exception is handled.
 
-| What throws                                            | Answer                                              |
-|--------------------------------------------------------|-----------------------------------------------------|
-| The closure of `resolvesWith`                          | The generic `500`.                                  |
-| The closure of `withMessage`                           | The same response, with the message of the payload. |
-| The closure of `withPriority`, or `PrioritizedError`   | The same response, with the default priority.       |
-| A detail that cannot be encoded as JSON, such as `INF` | The same response, without the details.             |
-| The logger or a reporter                               | The same response, and the failure is discarded.    |
+| What throws                                            | Answer                                                    |
+|--------------------------------------------------------|-----------------------------------------------------------|
+| The closure of `resolvesWith`                          | The generic `500`.                                        |
+| The closure of `withMessage`                           | The same response, with the message of the payload.       |
+| The closure of `withPriority`, or `PrioritizedError`   | The same response, with the default priority.             |
+| A detail that cannot be encoded as JSON, such as `INF` | The same response, without the details.                   |
+| The logger or a reporter                               | The same response. The failure goes to the PHP error log. |
 
 Except in the last case, the original exception is logged and reported first, and then the failure, as an unmapped error
 with status `500` and priority `CRITICAL`. With no logger and no reporter, neither of them leaves a trace.
@@ -440,7 +459,21 @@ $builder = ErrorMiddleware::create()->withReporter(reporter: $reporter);
 ```
 
 Reporters run before the response is sent, so a slow one delays it. When the destination is reached over the network,
-keep the errors and send them when the process ends.
+wrap the reporter in a [DeferredErrorReporter](#deferrederrorreporter).
+
+#### DeferredErrorReporter
+
+`TinyBlocks\Http\ErrorHandler\Reporters\DeferredErrorReporter` keeps the errors, and gives them to another reporter when
+the script ends, after PHP-FPM sent the response.
+
+```php
+$sentry = SentryReporter::initializedWith(dsn: $dsn, release: 'orders@1.4.0', environment: 'production');
+$reporter = DeferredErrorReporter::from(reporter: $sentry);
+$builder = ErrorMiddleware::create()->withReporter(reporter: $reporter);
+```
+
+The worker stays busy until the last report ends. Without `fastcgi_finish_request` the client waits for it too.
+**In a process that serves many requests, call `$reporter->flush()` after each response**, or the errors stay in memory.
 
 #### ReportedError
 
@@ -587,10 +620,11 @@ $application->handle(new ServerRequest('GET', '/orders/42')); # /orders/{id}
 
 ### Sentry
 
-`TinyBlocks\Http\ErrorHandler\Reporters\SentryReporter` reports to Sentry. It needs the SDK, which you install yourself:
+`TinyBlocks\Http\ErrorHandler\Reporters\SentryReporter` reports to Sentry. It needs version 4 of the SDK, which you
+install yourself:
 
 ```bash
-composer require sentry/sentry
+composer require "sentry/sentry:^4.0"
 ```
 
 Both ways to create it take a [filter](#reportingfilter), which is `SERVER_ERRORS` when omitted.
@@ -605,7 +639,8 @@ $reporter = SentryReporter::initializedWith(dsn: $dsn, release: 'orders@1.4.0', 
 $builder = ErrorMiddleware::create()->withReporter(reporter: $reporter);
 ```
 
-An empty DSN leaves the SDK disabled, and an empty release sends none, so the same wiring serves every environment.
+An empty or invalid DSN leaves the SDK disabled, and an empty release sends none, so the same wiring serves every
+environment.
 
 #### from
 
@@ -618,16 +653,16 @@ $reporter = SentryReporter::from(hub: SentrySdk::getCurrentHub(), filter: Report
 
 #### What Sentry receives
 
-| Sentry field     | Value                                                                             |
-|------------------|-----------------------------------------------------------------------------------|
-| `error_code`     | Tag. The code of the rule that matched, when one did.                             |
-| `error_mapped`   | Tag. `true` or `false`.                                                           |
-| `status_code`    | Tag. The status of the response.                                                  |
-| `correlation_id` | Tag. The identifier of the request, when there is one.                            |
-| Your own tags    | From `ReportingTags` and `ReportingContext`. The exception wins over the request. |
-| `http`           | Context. The method and the path of the request, without the query.               |
-| Level            | `fatal`, `error`, `warning`, or `info`, from `CRITICAL` to `LOW`.                 |
-| Transaction      | The matched route, when it is known.                                              |
+| Sentry field     | Value                                                                                |
+|------------------|--------------------------------------------------------------------------------------|
+| `error_code`     | Tag. The code of the rule that matched, when one did.                                |
+| `error_mapped`   | Tag. `true` or `false`.                                                              |
+| `status_code`    | Tag. The status of the response.                                                     |
+| `correlation_id` | Tag. The identifier of the request, when there is one.                               |
+| Your own tags    | The exception wins over the request, and both win over the default tags of your hub. |
+| `http`           | Context. The method and the path of the request, without the query.                  |
+| Level            | `fatal`, `error`, `warning`, or `info`, from `CRITICAL` to `LOW`.                    |
+| Transaction      | The matched route, when it is known.                                                 |
 
 The first four tags belong to the library. When it sends one of them, a tag of yours with the same name is not sent, and
 neither is a default tag of your hub.

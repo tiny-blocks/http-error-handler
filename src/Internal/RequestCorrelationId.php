@@ -8,8 +8,12 @@ use Psr\Http\Message\ServerRequestInterface;
 use TinyBlocks\Http\CorrelationId\CorrelationId;
 use TinyBlocks\Http\CorrelationId\CorrelationIdMiddleware;
 
-final readonly class RequestCorrelationId
+final class RequestCorrelationId
 {
+    private function __construct()
+    {
+    }
+
     public static function from(ServerRequestInterface $request): ?CorrelationId
     {
         $correlationId = $request->getAttribute(CorrelationIdMiddleware::ATTRIBUTE_NAME);

@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 namespace TinyBlocks\Http\ErrorHandler;
 
+use BackedEnum;
 use Closure;
+use Stringable;
 use Throwable;
+use TinyBlocks\Http\Code;
+use TinyBlocks\Http\ErrorHandler\Exceptions\HttpHeaderMalformed;
+use TinyBlocks\Http\ErrorHandler\Exceptions\HttpStatusOutOfRange;
 use TinyBlocks\Http\ErrorHandler\Internal\Mapping\DefaultMappingEntry;
 use TinyBlocks\Http\ErrorHandler\Internal\Mapping\DynamicMappedErrorResolver;
 use TinyBlocks\Http\ErrorHandler\Internal\Mapping\FixedMappedErrorResolver;
@@ -24,13 +29,20 @@ final readonly class ExceptionMappingRule
     /**
      * Closes the rule with a fixed MappedError produced from the given fields.
      *
+     * <p>The value of a header may be a {@see Stringable}, which is sent as its text, or a {@see BackedEnum}, which is
+     * sent as its value. <code>Content-Length</code> and <code>Content-Encoding</code> are not sent, because the
+     * middleware writes the body.</p>
+     *
      * @param string $code Machine-readable error code.
-     * @param int $status HTTP response status code, one of the known HTTP error statuses.
+     * @param Code|int $status HTTP response status code, one of the known HTTP error statuses.
      * @param string $message Human-readable error description.
-     * @param array<string, string|string[]> $headers Optional HTTP response headers.
+     * @param array<string, string|Stringable|BackedEnum|array<string|Stringable|BackedEnum>> $headers Optional HTTP
+     *                                                                                          response headers.
      * @return ExceptionMappingTable The table with the new rule appended.
+     * @throws HttpHeaderMalformed If a header is not well-formed, or belongs to the connection.
+     * @throws HttpStatusOutOfRange If the status is not a known HTTP error status.
      */
-    public function mapsTo(string $code, int $status, string $message, array $headers = []): ExceptionMappingTable
+    public function mapsTo(string $code, Code|int $status, string $message, array $headers = []): ExceptionMappingTable
     {
         return $this->table->withEntry(
             entry: new DefaultMappingEntry(

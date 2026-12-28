@@ -23,8 +23,10 @@ use TinyBlocks\Http\ErrorHandler\Reporters\SilentErrorReporter;
 
 /**
  * PSR-15 middleware that captures exceptions thrown downstream, delegates to a consumer-provided
- * {@see ExceptionMapping}, and produces a structured JSON error response. Unmapped exceptions either
- * fall back to a 500 response or rethrow, depending on the builder configuration.
+ * {@see ExceptionMapping}, and produces a structured JSON error response.
+ *
+ * <p>An unmapped exception falls back to a generic response, with the status of its code when that is a known 4xx and
+ * with 500 otherwise, or is rethrown, depending on the builder configuration.</p>
  *
  * <p>Handling never throws. A rule that throws, a logger that throws, and a body that cannot be encoded all
  * end in an error response, and the exception the handler threw is still logged and reported.</p>
@@ -85,8 +87,8 @@ final readonly class ErrorMiddleware implements MiddlewareInterface
 
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
     {
-        $tags = ReportingTags::pending();
-        $route = ResolvedRoute::pending();
+        $tags = (ReportingTags::from(request: $request) ?? ReportingTags::pending());
+        $route = (ResolvedRoute::from(request: $request) ?? ResolvedRoute::pending());
         $routed = $request
             ->withAttribute(ResolvedRoute::ATTRIBUTE_NAME, $route)
             ->withAttribute(ReportingTags::ATTRIBUTE_NAME, $tags);

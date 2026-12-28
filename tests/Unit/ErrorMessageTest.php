@@ -4,39 +4,17 @@ declare(strict_types=1);
 
 namespace Test\TinyBlocks\Http\ErrorHandler\Unit;
 
-use Closure;
 use GuzzleHttp\Psr7\ServerRequest;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use RuntimeException;
 use TinyBlocks\Http\Code;
-use TinyBlocks\Http\ErrorHandler\ErrorHandlingSettings;
 use TinyBlocks\Http\ErrorHandler\ErrorMiddleware;
 use TinyBlocks\Http\ErrorHandler\ErrorPayload;
-use TinyBlocks\Http\ErrorHandler\ExceptionMapping;
 
 final class ErrorMessageTest extends TestCase
 {
-    private function middlewareAnswering(ExceptionMapping $mapping, Closure $resolver): ErrorMiddleware
-    {
-        return ErrorMiddleware::create()
-            ->withMapping(mapping: $mapping)
-            ->withMessage(resolver: $resolver)
-            ->withSettings(settings: ErrorHandlingSettings::default())
-            ->build();
-    }
-
-    private function spellingOutThePayload(): Closure
-    {
-        return static fn(ErrorPayload $payload, ServerRequestInterface $request): string => sprintf(
-            '%s|%d|%s',
-            $payload->code,
-            $payload->status->value,
-            $payload->wasMapped ? 'described' : 'undescribed'
-        );
-    }
-
     public function testResolverReadsTheRequestItAnswers(): void
     {
         /** @Given a request asking for Portuguese */
@@ -47,13 +25,15 @@ final class ErrorMessageTest extends TestCase
         $handler->method('handle')->willThrowException(new RuntimeException('Upstream is down.'));
 
         /** @And a middleware answering in the language the request asked for */
-        $middleware = $this->middlewareAnswering(
-            mapping: new UnavailableExceptions(),
-            resolver: static fn(ErrorPayload $payload, ServerRequestInterface $request): string
-                => $request->getHeaderLine('Accept-Language') === 'pt-BR'
-                    ? 'O serviço está indisponível.'
-                    : $payload->message
-        );
+        $middleware = ErrorMiddleware::create()
+            ->withMapping(mapping: new UnavailableExceptions())
+            ->withMessage(
+                resolver: static fn(ErrorPayload $payload, ServerRequestInterface $request): string
+                    => $request->getHeaderLine('Accept-Language') === 'pt-BR'
+                        ? 'O serviço está indisponível.'
+                        : $payload->message
+            )
+            ->build();
 
         /** @When the middleware processes the request */
         $actual = $middleware->process($request, $handler);
@@ -75,10 +55,14 @@ final class ErrorMessageTest extends TestCase
         $handler->method('handle')->willThrowException(new RuntimeException('Upstream is down.'));
 
         /** @And a middleware whose resolver spells out what the payload carries */
-        $middleware = $this->middlewareAnswering(
-            mapping: new UnavailableExceptions(),
-            resolver: $this->spellingOutThePayload()
-        );
+        $middleware = ErrorMiddleware::create()
+            ->withMapping(mapping: new UnavailableExceptions())
+            ->withMessage(resolver: static fn(ErrorPayload $payload): string => implode('|', [
+                $payload->code,
+                $payload->status->value,
+                $payload->wasMapped ? 'described' : 'undescribed'
+            ]))
+            ->build();
 
         /** @When the middleware processes the request */
         $actual = $middleware->process($request, $handler);
@@ -101,10 +85,14 @@ final class ErrorMessageTest extends TestCase
         $handler->method('handle')->willThrowException(new RuntimeException('Boom'));
 
         /** @And a middleware whose resolver spells out what the payload carries */
-        $middleware = $this->middlewareAnswering(
-            mapping: new UnmappedExceptions(),
-            resolver: $this->spellingOutThePayload()
-        );
+        $middleware = ErrorMiddleware::create()
+            ->withMapping(mapping: new UnmappedExceptions())
+            ->withMessage(resolver: static fn(ErrorPayload $payload): string => implode('|', [
+                $payload->code,
+                $payload->status->value,
+                $payload->wasMapped ? 'described' : 'undescribed'
+            ]))
+            ->build();
 
         /** @When the middleware processes the request */
         $actual = $middleware->process($request, $handler);
@@ -129,10 +117,14 @@ final class ErrorMessageTest extends TestCase
         );
 
         /** @And a middleware whose resolver spells out what the payload carries */
-        $middleware = $this->middlewareAnswering(
-            mapping: new UnmappedExceptions(),
-            resolver: $this->spellingOutThePayload()
-        );
+        $middleware = ErrorMiddleware::create()
+            ->withMapping(mapping: new UnmappedExceptions())
+            ->withMessage(resolver: static fn(ErrorPayload $payload): string => implode('|', [
+                $payload->code,
+                $payload->status->value,
+                $payload->wasMapped ? 'described' : 'undescribed'
+            ]))
+            ->build();
 
         /** @When the middleware processes the request */
         $actual = $middleware->process($request, $handler);

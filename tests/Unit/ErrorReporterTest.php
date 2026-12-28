@@ -7,22 +7,41 @@ namespace Test\TinyBlocks\Http\ErrorHandler\Unit;
 use Exception;
 use GuzzleHttp\Psr7\ServerRequest;
 use LogicException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Psr\Log\LoggerInterface;
 use RuntimeException;
+use Throwable;
 use TinyBlocks\Http\Code;
 use TinyBlocks\Http\CorrelationId\CorrelationId;
 use TinyBlocks\Http\CorrelationId\CorrelationIdMiddleware;
 use TinyBlocks\Http\ErrorHandler\ErrorHandlingSettings;
 use TinyBlocks\Http\ErrorHandler\ErrorMiddleware;
 use TinyBlocks\Http\ErrorHandler\ErrorPayload;
+use TinyBlocks\Http\ErrorHandler\ErrorReporter;
 use TinyBlocks\Http\ErrorHandler\ReportingPriority;
 use TinyBlocks\Http\ErrorHandler\RouteMiddleware;
+use TypeError;
 
 final class ErrorReporterTest extends TestCase
 {
+    private string $errorLog = '';
+
+    protected function setUp(): void
+    {
+        $this->errorLog = (string)tempnam(sys_get_temp_dir(), 'errors');
+        ini_set('error_log', $this->errorLog);
+    }
+
+    protected function tearDown(): void
+    {
+        ini_restore('error_log');
+        unlink($this->errorLog);
+    }
+
     public function testNotifiesEveryRegisteredReporter(): void
     {
         /** @Given a request */
@@ -351,6 +370,47 @@ final class ErrorReporterTest extends TestCase
         self::assertSame(Code::INTERNAL_SERVER_ERROR->value, $actual->getStatusCode());
     }
 
+    public function testReportsTheRequestWhenAnInnerMiddlewareRethrows(): void
+    {
+        /** @Given a request */
+        $request = new ServerRequest('GET', '/v1/orders/1');
+
+        /** @And a reporter of the outer middleware */
+        $reporter = new RecordingReporter();
+
+        /** @And the outer middleware */
+        $outer = ErrorMiddleware::create()
+            ->withMapping(mapping: new UnmappedExceptions())
+            ->withReporter(reporter: $reporter)
+            ->build();
+
+        /** @And an inner one that rethrows what no rule describes */
+        $inner = ErrorMiddleware::create()
+            ->withMapping(mapping: new UnmappedExceptions())
+            ->withFallbackOnUnmapped(fallbackOnUnmapped: false)
+            ->build();
+
+        /** @And a layer below both that names the route and tags the request before it fails */
+        $handler = new RoutingHandler(
+            handler: new TaggingHandler(key: 'tenant', value: 'acme', failure: new Exception('Boom')),
+            middleware: RouteMiddleware::resolvedBy(resolver: static fn(): string => '/v1/orders/{id}')
+        );
+
+        /** @And the inner middleware running below the outer one */
+        $nested = $this->createStub(RequestHandlerInterface::class);
+        $nested->method('handle')->willReturnCallback(
+            static fn(ServerRequestInterface $request): ResponseInterface => $inner->process($request, $handler)
+        );
+
+        /** @When the outer middleware handles what the inner one rethrows */
+        $outer->process($request, $nested);
+
+        /** @Then its report has the route and the tags */
+        self::assertNotNull($reporter->reported);
+        self::assertSame('/v1/orders/{id}', $reporter->reported->route);
+        self::assertSame(['tenant' => 'acme'], $reporter->reported->tags);
+    }
+
     public function testReportsNoCorrelationIdWhenTheRequestCarriesNone(): void
     {
         /** @Given a request with no correlation identifier */
@@ -425,6 +485,18 @@ final class ErrorReporterTest extends TestCase
 
         /** @Then it is notified, because the contract is the type and never the parameter name */
         self::assertNotNull($reporter->reported);
+    }
+
+    public function testResponseSurvivesWhenTheServerDisablesTheErrorLog(): void
+    {
+        /** @Given a script that prints the status a middleware answers with when its reporter throws */
+        $script = sprintf('%s/Scripts/failing-reporter.php', __DIR__);
+
+        /** @When it runs on a server that lists error_log in disable_functions */
+        $printed = shell_exec(sprintf('%s -d disable_functions=error_log %s 2>&1', PHP_BINARY, $script));
+
+        /** @Then the response is produced */
+        self::assertSame('500', $printed);
     }
 
     public function testReportsAfterLoggingSoTheLogEntryIsNeverLostToAProvider(): void
@@ -517,5 +589,47 @@ final class ErrorReporterTest extends TestCase
 
         /** @Then the response is produced, because isolation does not depend on how the middleware was built */
         self::assertSame(Code::INTERNAL_SERVER_ERROR->value, $actual->getStatusCode());
+    }
+
+    #[DataProvider('reporterFailuresDataProvider')]
+    public function testReportWhenAReporterThrowsThenTheErrorLogHasOneLineAboutIt(
+        Throwable $failure,
+        string $entry
+    ): void {
+        /** @Given a reporter that throws the given failure */
+        $reporter = $this->createStub(ErrorReporter::class);
+        $reporter->method('report')->willThrowException($failure);
+
+        /** @And a middleware reporting to it */
+        $middleware = ErrorMiddleware::create()
+            ->withMapping(mapping: new UnmappedExceptions())
+            ->withReporter(reporter: $reporter)
+            ->build();
+
+        /** @When the middleware handles the failure of a request */
+        $middleware->process(
+            new ServerRequest('GET', '/v1/orders'),
+            new ThrowingHandler(exception: new RuntimeException('Boom'))
+        );
+
+        /** @Then the PHP error log has one line, with the failure of the reporter and nothing of the request */
+        $written = (string)file_get_contents($this->errorLog);
+        self::assertStringContainsString($entry, $written);
+        self::assertSame(1, substr_count($written, "\n"));
+        self::assertStringNotContainsString('Boom', $written);
+    }
+
+    public static function reporterFailuresDataProvider(): array
+    {
+        return [
+            'Wrong argument'                  => [
+                'failure' => new TypeError('The tracker has a wrong value.'),
+                'entry'   => "] The logger or a reporter threw TypeError: The tracker has a wrong value.\n"
+            ],
+            'Message with control characters' => [
+                'failure' => new RuntimeException("Refused.\nForged entry.\x7F"),
+                'entry'   => "] The logger or a reporter threw RuntimeException: Refused.\\nForged entry.\\177\n"
+            ]
+        ];
     }
 }

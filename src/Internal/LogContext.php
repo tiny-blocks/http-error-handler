@@ -22,16 +22,18 @@ final readonly class LogContext
     public function toArray(): array
     {
         $exception = $this->error->exception;
-        $previous = is_null($exception->getPrevious())
-            ? []
-            : ['previous' => PreviousExceptions::of(exception: $exception)->describedWith(settings: $this->settings)];
+        $previous = is_null($exception->getPrevious()) ? [] : [
+            'previous' => $this->settings->logErrorDetails
+                ? PreviousExceptions::of(exception: $exception)->located()
+                : PreviousExceptions::of(exception: $exception)->named()
+        ];
         $details = $this->settings->logErrorDetails
             ? ExceptionDetails::withInlineTrace(exception: $exception)->toArray()
             : [];
 
         return [
             'message'   => $exception->getMessage(),
-            'exception' => $exception::class,
+            'exception' => get_debug_type($exception),
             'status'    => $this->error->status->value,
             'code'      => ($this->error->mapped->code ?? FallbackPayload::of(status: $this->error->status)->code),
             'method'    => $this->error->method,

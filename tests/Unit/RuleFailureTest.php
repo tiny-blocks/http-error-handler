@@ -16,12 +16,82 @@ use TinyBlocks\Http\ErrorHandler\ErrorHandlingSettings;
 use TinyBlocks\Http\ErrorHandler\ErrorMiddleware;
 use TinyBlocks\Http\ErrorHandler\ErrorPayload;
 use TinyBlocks\Http\ErrorHandler\MappedError;
+use TinyBlocks\Http\ErrorHandler\ReportedError;
 use TinyBlocks\Http\ErrorHandler\ReportingPriority;
 use TinyBlocks\Http\ErrorHandler\RouteMiddleware;
 use TinyBlocks\Http\Exceptions\ResponseBodyIsNotEncodable;
 
 final class RuleFailureTest extends TestCase
 {
+    private string $errorLog = '';
+
+    protected function setUp(): void
+    {
+        $this->errorLog = (string)tempnam(sys_get_temp_dir(), 'errors');
+        ini_set('error_log', $this->errorLog);
+    }
+
+    protected function tearDown(): void
+    {
+        ini_restore('error_log');
+        unlink($this->errorLog);
+    }
+
+    public function testProcessWhenSeveralRulesThrowThenEveryFailureIsReported(): void
+    {
+        /** @Given a request */
+        $request = new ServerRequest('GET', '/v1/orders');
+
+        /** @And a reporter keeping everything it is told */
+        $reporter = new AccumulatingReporter();
+
+        /** @And a middleware whose message rule and priority rule throw */
+        $middleware = ErrorMiddleware::create()
+            ->withMapping(mapping: new UnavailableExceptions())
+            ->withMessage(resolver: static fn(): string => throw new DomainException('No translation.'))
+            ->withPriority(resolver: static fn(): ReportingPriority => throw new DomainException('No priority.'))
+            ->withReporter(reporter: $reporter)
+            ->build();
+
+        /** @When the middleware handles the failure of that request */
+        $middleware->process($request, new ThrowingHandler(exception: new RuntimeException('Down.')));
+
+        /** @Then the exception is reported first, and each failure after it */
+        self::assertSame(
+            ['Down.', 'No translation.', 'No priority.'],
+            array_map(
+                static fn(ReportedError $error): string => $error->exception->getMessage(),
+                $reporter->errors
+            )
+        );
+    }
+
+    public function testProcessWhenTheLoggerThrowsThenTheErrorLogHasItsFailure(): void
+    {
+        /** @Given a middleware whose logger cannot write */
+        $middleware = ErrorMiddleware::create()
+            ->withLogger(logger: new UnavailableLogger())
+            ->withMapping(mapping: new UnavailableExceptions())
+            ->withSettings(settings: ErrorHandlingSettings::from(
+                logErrors: true,
+                logErrorDetails: false,
+                displayErrorDetails: false
+            ))
+            ->build();
+
+        /** @When the middleware handles the failure of a request */
+        $middleware->process(
+            new ServerRequest('GET', '/v1/orders'),
+            new ThrowingHandler(exception: new RuntimeException('Down.'))
+        );
+
+        /** @Then the PHP error log says what the logger threw */
+        self::assertStringEndsWith(
+            "] The logger or a reporter threw RuntimeException: The log stream is closed.\n",
+            (string)file_get_contents($this->errorLog)
+        );
+    }
+
     public function testProcessWhenTheMappingDeclinesThenTheExceptionIsUnmapped(): void
     {
         /** @Given a request */

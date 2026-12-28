@@ -10,18 +10,17 @@ use TinyBlocks\Collection\Collection;
 
 final class FailureContainment
 {
-    /** @var Collection<Throwable> */
-    private Collection $failures;
+    /** @var Collection<Throwable>|null */
+    private ?Collection $failures = null;
 
     public function __construct(private readonly Throwable $exception)
     {
-        $this->failures = Collection::createFromEmpty();
     }
 
-    /** @return Collection<Throwable> */
-    public function failures(): Collection
+    /** @param Closure(Throwable): void $action */
+    public function each(Closure $action): void
     {
-        return $this->failures;
+        $this->failures?->each($action);
     }
 
     /**
@@ -36,7 +35,7 @@ final class FailureContainment
             return $attempt();
         } catch (Throwable $failure) {
             if ($failure !== $this->exception) {
-                $this->failures = $this->failures->add($failure);
+                $this->failures = ($this->failures ?? Collection::createFromEmpty())->add($failure);
             }
 
             return $recovery($failure);
