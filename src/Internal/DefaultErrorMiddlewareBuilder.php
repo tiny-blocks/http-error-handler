@@ -17,22 +17,28 @@ use TinyBlocks\Http\ErrorHandler\Exceptions\MappingNotConfigured;
 use TinyBlocks\Http\ErrorHandler\Internal\Reporting\CompositeErrorReporter;
 use TinyBlocks\Http\ErrorHandler\ReportingPriority;
 
-final class DefaultErrorMiddlewareBuilder implements ErrorMiddlewareBuilder
+final readonly class DefaultErrorMiddlewareBuilder implements ErrorMiddlewareBuilder
 {
-    private Closure $message;
-    private Closure $priority;
-    private ?LoggerInterface $logger = null;
-    private CompositeErrorReporter $reporter;
-    private ErrorHandlingSettings $settings;
-    private bool $fallbackOnUnmapped = true;
-    private ?ExceptionMappingTable $mappings = null;
+    private function __construct(
+        private Closure $message,
+        private Closure $priority,
+        private CompositeErrorReporter $reporter,
+        private ErrorHandlingSettings $settings,
+        private bool $fallbackOnUnmapped,
+        private ?LoggerInterface $logger = null,
+        private ?ExceptionMappingTable $mappings = null
+    ) {
+    }
 
-    public function __construct()
+    public static function create(): DefaultErrorMiddlewareBuilder
     {
-        $this->message = static fn(ErrorPayload $payload): string => $payload->message;
-        $this->priority = ReportingPriority::from(...);
-        $this->reporter = CompositeErrorReporter::create();
-        $this->settings = ErrorHandlingSettings::default();
+        return new DefaultErrorMiddlewareBuilder(
+            message: static fn(ErrorPayload $payload): string => $payload->message,
+            priority: ReportingPriority::from(...),
+            reporter: CompositeErrorReporter::create(),
+            settings: ErrorHandlingSettings::default(),
+            fallbackOnUnmapped: true
+        );
     }
 
     public function build(): ErrorMiddleware
@@ -56,60 +62,48 @@ final class DefaultErrorMiddlewareBuilder implements ErrorMiddlewareBuilder
 
     public function withLogger(?LoggerInterface $logger): ErrorMiddlewareBuilder
     {
-        $this->logger = $logger;
-
-        return $this;
+        return clone($this, ['logger' => $logger]);
     }
 
     public function withMapping(ExceptionMapping $mapping): ErrorMiddlewareBuilder
     {
         $rules = $mapping->mappings();
-        $this->mappings = ($this->mappings?->mergedWith(other: $rules) ?? $rules);
 
-        return $this;
+        return clone($this, ['mappings' => ($this->mappings?->mergedWith(other: $rules) ?? $rules)]);
     }
 
     public function withMessage(Closure $resolver): ErrorMiddlewareBuilder
     {
-        $this->message = $resolver;
-
-        return $this;
+        return clone($this, ['message' => $resolver]);
     }
 
     public function withMappings(ExceptionMapping ...$mappings): ErrorMiddlewareBuilder
     {
-        foreach ($mappings as $mapping) {
-            $this->withMapping(mapping: $mapping);
-        }
-
-        return $this;
+        return array_reduce(
+            $mappings,
+            static fn(ErrorMiddlewareBuilder $builder, ExceptionMapping $mapping): ErrorMiddlewareBuilder
+                => $builder->withMapping(mapping: $mapping),
+            $this
+        );
     }
 
     public function withPriority(Closure $resolver): ErrorMiddlewareBuilder
     {
-        $this->priority = $resolver;
-
-        return $this;
+        return clone($this, ['priority' => $resolver]);
     }
 
     public function withReporter(ErrorReporter $reporter): ErrorMiddlewareBuilder
     {
-        $this->reporter = $this->reporter->with(reporter: $reporter);
-
-        return $this;
+        return clone($this, ['reporter' => $this->reporter->with(reporter: $reporter)]);
     }
 
     public function withSettings(ErrorHandlingSettings $settings): ErrorMiddlewareBuilder
     {
-        $this->settings = $settings;
-
-        return $this;
+        return clone($this, ['settings' => $settings]);
     }
 
     public function withFallbackOnUnmapped(bool $fallbackOnUnmapped): ErrorMiddlewareBuilder
     {
-        $this->fallbackOnUnmapped = $fallbackOnUnmapped;
-
-        return $this;
+        return clone($this, ['fallbackOnUnmapped' => $fallbackOnUnmapped]);
     }
 }

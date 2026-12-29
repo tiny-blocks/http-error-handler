@@ -251,8 +251,8 @@ $table = new OrderExceptionMapping()->mappings()->mergedWith(other: $defaults);
 
 ### Configuring
 
-`ErrorMiddleware::create()` returns the builder. Only a mapping is required. Each method changes the builder itself, so
-call `create()` again, or `clone` the builder, to configure a second middleware.
+`ErrorMiddleware::create()` returns the builder. Only a mapping is required. The builder never changes. Each method
+returns a copy, so use what it returns. Several middlewares can start from the same builder.
 
 #### withMapping and withMappings
 
@@ -620,19 +620,19 @@ $application->handle(new ServerRequest('GET', '/orders/42')); # /orders/{id}
 
 ### Sentry
 
-`TinyBlocks\Http\ErrorHandler\Reporters\SentryReporter` reports to Sentry. It needs version 4 of the SDK, which you
+`TinyBlocks\Http\ErrorHandler\Reporters\SentryReporter` reports to Sentry. It needs version 5 of the SDK, which you
 install yourself:
 
 ```bash
-composer require "sentry/sentry:^4.0"
+composer require "sentry/sentry:^5.0"
 ```
 
 Both ways to create it take a [filter](#reportingfilter), which is `SERVER_ERRORS` when omitted.
 
 #### initializedWith
 
-Starts the SDK, and binds it as the current hub, so what the SDK captures by itself, such as a fatal error, reaches the
-same project.
+Starts the SDK for the whole process, so what the SDK captures by itself, such as a fatal error, reaches the same
+project.
 
 ```php
 $reporter = SentryReporter::initializedWith(dsn: $dsn, release: 'orders@1.4.0', environment: 'production');
@@ -644,11 +644,11 @@ environment.
 
 #### from
 
-Uses the hub of an application that starts the SDK by itself, for example to set a sample rate. The class of the hub is
+Uses the client of an application that starts the SDK by itself, for example to set a sample rate. The client comes from
 `Sentry\SentrySdk`.
 
 ```php
-$reporter = SentryReporter::from(hub: SentrySdk::getCurrentHub(), filter: ReportingFilter::EVERY_ERROR);
+$reporter = SentryReporter::from(client: SentrySdk::getClient(), filter: ReportingFilter::EVERY_ERROR);
 ```
 
 #### What Sentry receives
@@ -659,16 +659,17 @@ $reporter = SentryReporter::from(hub: SentrySdk::getCurrentHub(), filter: Report
 | `error_mapped`   | Tag. `true` or `false`.                                                              |
 | `status_code`    | Tag. The status of the response.                                                     |
 | `correlation_id` | Tag. The identifier of the request, when there is one.                               |
-| Your own tags    | The exception wins over the request, and both win over the default tags of your hub. |
+| Your own tags    | The exception wins over the request, and both win over the tags of your SDK.         |
 | `http`           | Context. The method and the path of the request, without the query.                  |
 | Level            | `fatal`, `error`, `warning`, or `info`, from `CRITICAL` to `LOW`.                    |
 | Transaction      | The matched route, when it is known.                                                 |
 
-The first four tags belong to the library. When it sends one of them, a tag of yours with the same name is not sent, and
-neither is a default tag of your hub.
+The first four tags belong to the library. When it sends one of them, a tag of yours with the same name is not sent. An
+exception that your application already captured in the same request is not sent again.
 
 The arguments of the functions in a stack trace are never sent. With `initializedWith`, the body, the headers, the
-query, and the user of the request are not sent either. **With `from`, your hub decides that.**
+query, and the user of the request are not sent either. **With `from`, the `data_collection` option of your SDK decides
+that, and by default it collects most of them.**
 
 ## License
 

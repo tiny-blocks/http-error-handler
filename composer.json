@@ -44,13 +44,16 @@
         "infection/infection": "^0.35",
         "phpstan/phpstan": "^2.4",
         "phpunit/phpunit": "^13.4",
-        "sentry/sentry": "^4.34",
+        "sentry/sentry": "^5.0",
         "slevomat/coding-standard": "^8.31",
         "slim/slim": "^4.15",
         "squizlabs/php_codesniffer": "^4.0"
     },
+    "conflict": {
+        "sentry/sentry": "<5.0"
+    },
     "suggest": {
-        "sentry/sentry": "Required to use SentryReporter, which needs version 4 (^4.0)."
+        "sentry/sentry": "Required to use SentryReporter, which needs version 5 (^5.0)."
     },
     "minimum-stability": "stable",
     "prefer-stable": true,

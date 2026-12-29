@@ -5,12 +5,11 @@ declare(strict_types=1);
 namespace TinyBlocks\Http\ErrorHandler\Reporters;
 
 use Sentry\ClientBuilder;
+use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\EventHint;
 use Sentry\SentrySdk;
-use Sentry\State\Hub;
-use Sentry\State\HubInterface;
-use Sentry\State\Scope;
+use Sentry\State\IsolationScope;
 use TinyBlocks\Http\ErrorHandler\ErrorReporter;
 use TinyBlocks\Http\ErrorHandler\Internal\Reporting\SentryPrivacy;
 use TinyBlocks\Http\ErrorHandler\Internal\Reporting\SentryScope;
@@ -18,54 +17,62 @@ use TinyBlocks\Http\ErrorHandler\Internal\Reporting\SentryTags;
 use TinyBlocks\Http\ErrorHandler\ReportedError;
 use TinyBlocks\Http\ErrorHandler\ReportingFilter;
 
+use function Sentry\captureEvent;
+use function Sentry\withIsolationScope;
+
 /**
- * Reporter that captures a handled error onto the Sentry hub the application initialized.
+ * Reporter that captures a handled error with the Sentry client the application initialized.
  *
  * <p>Two ways in. {@see SentryReporter::initializedWith()} takes the three values every error
- * tracking provider is configured with, boots the SDK, and binds the resulting hub as the current
- * one, so an application registering it writes no SDK code at all. {@see SentryReporter::from()}
- * takes a hub the application already holds, and touches no global state.</p>
+ * tracking provider is configured with and boots the SDK, so an application registering it writes no
+ * SDK code at all. {@see SentryReporter::from()} takes a client the application already holds, and
+ * touches no global state.</p>
  *
  * <p>In both ways, an event carries the stack frames of the exception and of its previous ones without the
  * arguments of the functions, whatever <code>zend.exception_ignore_args</code> says.</p>
  *
- * <p>When the current hub of the SDK has the same client as the hub of this reporter, the event leaves through the
- * current one, so in a worker with one SDK context for each request it carries the scope of its own request.</p>
+ * <p>An event carries the isolation scope that is current when the error is reported, so in a worker with one SDK
+ * context for each request it carries the scope of its own request.</p>
  *
- * <p>A tag of the exception wins over one of the request, and both win over the default tags of the hub. A value that
- * is not text is sent as text, and one without a text, such as a <code>null</code> or an array, is left out.</p>
+ * <p>The SDK drops an exception that was already captured in the same context, so one that the application captured
+ * by itself is not sent again by this reporter.</p>
+ *
+ * <p>A tag of the exception wins over one of the request, and both win over the tags of the scope and of the
+ * client. A value that is not text is sent as text, and one without a text, such as a <code>null</code> or an
+ * array, is left out.</p>
  *
  * <p>The tags <code>error_code</code>, <code>status_code</code>, <code>error_mapped</code>, and
  * <code>correlation_id</code> belong to this reporter. When it sends one of them, a tag of the application with
- * the same name is dropped, whether it comes from the exception, from the request, or from the hub.</p>
+ * the same name is dropped, whether it comes from the exception, from the request, from the scope, or from the
+ * client.</p>
  *
  * <p>The SDK is not a dependency of this library, so an application registering this reporter
- * declares version 4 of <code>sentry/sentry</code> itself.</p>
+ * declares version 5 of <code>sentry/sentry</code> itself.</p>
  */
 final readonly class SentryReporter implements ErrorReporter
 {
-    private function __construct(private HubInterface $hub, private ReportingFilter $filter)
+    private function __construct(private ClientInterface $client, private ReportingFilter $filter)
     {
     }
 
     /**
-     * Creates a SentryReporter from an initialized hub.
+     * Creates a SentryReporter from an initialized client.
      *
-     * @param HubInterface $hub The hub the application initialized, owner of the DSN and the transport.
+     * @param ClientInterface $client The client the application initialized, owner of the DSN and the transport.
      * @param ReportingFilter $filter The rule deciding which handled errors become events.
      * @return SentryReporter The configured reporter.
      */
     public static function from(
-        HubInterface $hub,
+        ClientInterface $client,
         ReportingFilter $filter = ReportingFilter::SERVER_ERRORS
     ): SentryReporter {
-        return new SentryReporter(hub: $hub, filter: $filter);
+        return new SentryReporter(client: $client, filter: $filter);
     }
 
     /**
      * Builds a SentryReporter with the SDK booted from the given deployment values.
      *
-     * <p>Boots a client and binds its hub as the current one, so whatever the SDK captures outside
+     * <p>Boots a client and binds it to the global scope, so whatever the SDK captures outside
      * this reporter, a fatal error most of all, reaches the same project. That bind is global
      * state, which is why it is stated in the name instead of hidden.</p>
      *
@@ -94,10 +101,13 @@ final readonly class SentryReporter implements ErrorReporter
             'release'               => $release === '' ? null : $release,
             'environment'           => $environment,
             'before_send'           => SentryPrivacy::strip(...),
+            'data_collection'       => SentryPrivacy::DATA_COLLECTION,
             'max_request_body_size' => 'never'
         ])->getClient();
 
-        return new SentryReporter(hub: SentrySdk::setCurrentHub(hub: new Hub(client: $client)), filter: $filter);
+        SentrySdk::init(client: $client);
+
+        return new SentryReporter(client: $client, filter: $filter);
     }
 
     public function report(ReportedError $error): void
@@ -106,14 +116,13 @@ final readonly class SentryReporter implements ErrorReporter
             return;
         }
 
-        $client = $this->hub->getClient();
-        $current = SentrySdk::getCurrentHub();
-        $hub = !is_null($client) && $current->getClient() === $client ? $current : $this->hub;
+        $client = $this->client;
 
-        $hub->withScope(callback: static function (Scope $scope) use ($error, $hub): void {
+        withIsolationScope(callback: static function (IsolationScope $scope) use ($error, $client): void {
+            $scope->setClient(client: $client);
             SentryScope::apply(error: $error, scope: $scope);
 
-            $hub->captureEvent(
+            captureEvent(
                 event: Event::createEvent()->setTags(tags: SentryTags::of(error: $error)->toArray()),
                 hint: EventHint::fromArray(hintData: ['exception' => $error->exception])
             );

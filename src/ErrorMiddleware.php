@@ -82,7 +82,7 @@ final readonly class ErrorMiddleware implements MiddlewareInterface
      */
     public static function create(): ErrorMiddlewareBuilder
     {
-        return new DefaultErrorMiddlewareBuilder();
+        return DefaultErrorMiddlewareBuilder::create();
     }
 
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface

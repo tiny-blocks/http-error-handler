@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace TinyBlocks\Http\ErrorHandler\Internal\Reporting;
 
 use Sentry\Event;
-use Sentry\State\Scope;
+use Sentry\State\IsolationScope;
 use TinyBlocks\Http\ErrorHandler\ReportedError;
 
 final class SentryScope
@@ -14,7 +14,7 @@ final class SentryScope
     {
     }
 
-    public static function apply(ReportedError $error, Scope $scope): void
+    public static function apply(ReportedError $error, IsolationScope $scope): void
     {
         $scope->setLevel(level: SentrySeverity::from(priority: $error->priority));
         $scope->setContext(name: 'http', value: ['method' => $error->method, 'path' => $error->path]);
