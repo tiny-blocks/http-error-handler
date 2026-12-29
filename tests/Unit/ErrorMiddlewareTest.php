@@ -51,31 +51,6 @@ final class ErrorMiddlewareTest extends TestCase
         self::assertSame(1, $mapping->readings);
     }
 
-    public function testBuildWhenTheBuilderIsClonedThenTheBaseIsUnchanged(): void
-    {
-        /** @Given a request */
-        $request = new ServerRequest('GET', '/v1/orders');
-
-        /** @And a builder two middlewares start from */
-        $base = ErrorMiddleware::create()->withMapping(mapping: new UnmappedExceptions());
-
-        /** @And a clone of it displaying the details */
-        (clone $base)->withSettings(settings: ErrorHandlingSettings::from(
-            logErrors: false,
-            logErrorDetails: false,
-            displayErrorDetails: true
-        ));
-
-        /** @When the middleware of the base handles an exception */
-        $actual = $base->build()->process($request, new ThrowingHandler(exception: new RuntimeException('Down.')));
-
-        /** @Then the body has no details */
-        self::assertSame(
-            '{"code":"INTERNAL_ERROR","message":"An unexpected error occurred."}',
-            (string)$actual->getBody()
-        );
-    }
-
     public function testProcessWhenHandlerSucceedsThenResponsePassesThrough(): void
     {
         /** @Given a request */
@@ -234,6 +209,31 @@ final class ErrorMiddlewareTest extends TestCase
 
         /** @Then the process should complete returning a 500 response */
         self::assertSame(Code::INTERNAL_SERVER_ERROR->value, $actual->getStatusCode());
+    }
+
+    public function testBuildWhenASecondBuilderComesFromTheBaseThenTheBaseIsUnchanged(): void
+    {
+        /** @Given a request */
+        $request = new ServerRequest('GET', '/v1/orders');
+
+        /** @And a builder two middlewares start from */
+        $base = ErrorMiddleware::create()->withMapping(mapping: new UnmappedExceptions());
+
+        /** @And another builder from it, displaying the details */
+        $base->withSettings(settings: ErrorHandlingSettings::from(
+            logErrors: false,
+            logErrorDetails: false,
+            displayErrorDetails: true
+        ));
+
+        /** @When the middleware of the base handles an exception */
+        $actual = $base->build()->process($request, new ThrowingHandler(exception: new RuntimeException('Down.')));
+
+        /** @Then the body has no details */
+        self::assertSame(
+            '{"code":"INTERNAL_ERROR","message":"An unexpected error occurred."}',
+            (string)$actual->getBody()
+        );
     }
 
     public function testBuildWhenMappingNotConfiguredThenMappingNotConfiguredIsThrown(): void

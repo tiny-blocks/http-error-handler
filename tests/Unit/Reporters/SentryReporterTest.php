@@ -19,8 +19,6 @@ use Sentry\Frame;
 use Sentry\SentrySdk;
 use Sentry\Severity;
 use Sentry\Stacktrace;
-use Sentry\State\HubInterface;
-use Sentry\State\Scope;
 use Sentry\UserDataBag;
 use Test\TinyBlocks\Http\ErrorHandler\Unit\ContextualException;
 use Test\TinyBlocks\Http\ErrorHandler\Unit\LoginHandler;
@@ -45,6 +43,8 @@ use TinyBlocks\Http\ErrorHandler\Reporters\SentryReporter;
 use TinyBlocks\Http\ErrorHandler\ReportingFilter;
 use TinyBlocks\Http\ErrorHandler\ReportingPriority;
 use TinyBlocks\Http\ErrorHandler\RouteMiddleware;
+
+use function Sentry\captureException;
 
 final class SentryReporterTest extends TestCase
 {
@@ -71,7 +71,7 @@ final class SentryReporterTest extends TestCase
     #[DataProvider('tagValuesDataProvider')]
     public function testReportWhenATagIsNotTextThenTheEventIsSent(array $tags, array $expected): void
     {
-        /** @Given a Sentry transport recording whatever the hub sends */
+        /** @Given a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
         /** @And an error whose exception carries the given tags */
@@ -84,7 +84,7 @@ final class SentryReporterTest extends TestCase
         );
 
         /** @When the error is reported */
-        SentryReporter::from(hub: $sentry->hub())->report(error: $error);
+        SentryReporter::from(client: $sentry->client())->report(error: $error);
 
         /** @Then the event has each tag that has a text, next to the ones of the library */
         self::assertNotNull($sentry->sent);
@@ -103,13 +103,13 @@ final class SentryReporterTest extends TestCase
         $handler = $this->createStub(RequestHandlerInterface::class);
         $handler->method('handle')->willThrowException(new Exception('Boom'));
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
-        /** @And a middleware reporting to that hub */
+        /** @And a middleware reporting to that client */
         $middleware = ErrorMiddleware::create()
             ->withMapping(mapping: new UnmappedExceptions())
-            ->withReporter(reporter: SentryReporter::from(hub: $sentry->hub()))
+            ->withReporter(reporter: SentryReporter::from(client: $sentry->client()))
             ->build();
 
         /** @When the middleware processes the request */
@@ -130,13 +130,13 @@ final class SentryReporterTest extends TestCase
         $handler = $this->createStub(RequestHandlerInterface::class);
         $handler->method('handle')->willThrowException(new LogicException('Invalid payload'));
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
-        /** @And a middleware reporting to that hub under the default filter */
+        /** @And a middleware reporting to that client under the default filter */
         $middleware = ErrorMiddleware::create()
             ->withMapping(mapping: new UnprocessableExceptions())
-            ->withReporter(reporter: SentryReporter::from(hub: $sentry->hub()))
+            ->withReporter(reporter: SentryReporter::from(client: $sentry->client()))
             ->build();
 
         /** @When the middleware processes the request */
@@ -155,63 +155,8 @@ final class SentryReporterTest extends TestCase
         SentryReporter::initializedWith(dsn: $dsn, release: 'client-gateway@1.0.0', environment: 'development');
 
         /** @Then the SDK is told never to read a body, so a password in one is never gathered */
-        $options = SentrySdk::getCurrentHub()->getClient()?->getOptions();
-        self::assertNotNull($options);
+        $options = SentrySdk::getClient()->getOptions();
         self::assertSame('never', $options->getMaxRequestBodySize());
-        self::assertFalse($options->shouldSendDefaultPii());
-    }
-
-    public function testReportWhenTheHubTagsABuiltInNameThenTheBuiltInWins(): void
-    {
-        /** @Given the default tags of an application, some with a name that the library sends */
-        $tags = [
-            'service'        => 'payment',
-            'error_code'     => 'OWN_CODE',
-            'status_code'    => '200',
-            'error_mapped'   => 'no',
-            'correlation_id' => 'own-identifier'
-        ];
-
-        /** @And the identifier of the request */
-        $correlationId = new readonly class implements CorrelationId {
-            public function toString(): string
-            {
-                return '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
-            }
-        };
-
-        /** @And a Sentry transport recording whatever the hub sends */
-        $sentry = new RecordingSentry();
-
-        /** @And the client of that hub sending them with every event */
-        $sentry->hub()->getClient()?->getOptions()->setTags(tags: $tags);
-
-        /** @And an error that a rule described */
-        $error = new ReportedError(
-            path: '/v1/orders',
-            method: 'GET',
-            status: Code::SERVICE_UNAVAILABLE,
-            priority: ReportingPriority::HIGH,
-            exception: new RuntimeException('Upstream down'),
-            mapped: new MappedError(code: 'UPSTREAM_UNAVAILABLE', status: 503, message: 'Try again soon.'),
-            correlationId: $correlationId
-        );
-
-        /** @When the error is reported */
-        SentryReporter::from(hub: $sentry->hub())->report(error: $error);
-
-        /** @Then the library keeps its own tags, and the other default still travels */
-        self::assertNotNull($sentry->sent);
-        self::assertEquals(
-            [
-                'service'        => 'payment',
-                'error_code'     => 'UPSTREAM_UNAVAILABLE',
-                'status_code'    => '503',
-                'error_mapped'   => 'true',
-                'correlation_id' => '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b'
-            ],
-            $sentry->sent->getTags()
-        );
     }
 
     public function testInitializedWithWhenDsnIsEmptyThenTheSdkStaysDisabled(): void
@@ -223,7 +168,7 @@ final class SentryReporterTest extends TestCase
         SentryReporter::initializedWith(dsn: $dsn, release: 'client-gateway@1.0.0', environment: 'local');
 
         /** @Then the SDK holds no DSN, so nothing is ever sent */
-        self::assertNull(SentrySdk::getCurrentHub()->getClient()?->getOptions()->getDsn());
+        self::assertNull(SentrySdk::getClient()->getOptions()->getDsn());
     }
 
     public function testReportWhenServerErrorThenContextCarriesMethodAndPath(): void
@@ -235,13 +180,13 @@ final class SentryReporterTest extends TestCase
         $handler = $this->createStub(RequestHandlerInterface::class);
         $handler->method('handle')->willThrowException(new Exception('Boom'));
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
-        /** @And a middleware reporting to that hub */
+        /** @And a middleware reporting to that client */
         $middleware = ErrorMiddleware::create()
             ->withMapping(mapping: new UnmappedExceptions())
-            ->withReporter(reporter: SentryReporter::from(hub: $sentry->hub()))
+            ->withReporter(reporter: SentryReporter::from(client: $sentry->client()))
             ->build();
 
         /** @When the middleware processes the request */
@@ -282,8 +227,7 @@ final class SentryReporterTest extends TestCase
             ]);
 
         /** @When the SDK runs the hook it calls before sending */
-        $options = SentrySdk::getCurrentHub()->getClient()?->getOptions();
-        self::assertNotNull($options);
+        $options = SentrySdk::getClient()->getOptions();
         $sent = ($options->getBeforeSendCallback())($event, null);
 
         /** @Then no frame holds an argument, and neither does the message */
@@ -302,13 +246,13 @@ final class SentryReporterTest extends TestCase
         $handler = $this->createStub(RequestHandlerInterface::class);
         $handler->method('handle')->willThrowException(new RuntimeException('Upstream down'));
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
-        /** @And a middleware reporting to that hub */
+        /** @And a middleware reporting to that client */
         $middleware = ErrorMiddleware::create()
             ->withMapping(mapping: new UnavailableExceptions())
-            ->withReporter(reporter: SentryReporter::from(hub: $sentry->hub()))
+            ->withReporter(reporter: SentryReporter::from(client: $sentry->client()))
             ->build();
 
         /** @When the middleware processes the request */
@@ -319,6 +263,84 @@ final class SentryReporterTest extends TestCase
         self::assertSame('503', $sentry->sent->getTags()['status_code']);
         self::assertSame('true', $sentry->sent->getTags()['error_mapped']);
         self::assertSame('UPSTREAM_UNAVAILABLE', $sentry->sent->getTags()['error_code']);
+    }
+
+    public function testReportWhenTheClientTagsABuiltInNameThenTheBuiltInWins(): void
+    {
+        /** @Given the default tags of an application, some with a name that the library sends */
+        $tags = [
+            'service'        => 'payment',
+            'error_code'     => 'OWN_CODE',
+            'status_code'    => '200',
+            'error_mapped'   => 'no',
+            'correlation_id' => 'own-identifier'
+        ];
+
+        /** @And the identifier of the request */
+        $correlationId = new readonly class implements CorrelationId {
+            public function toString(): string
+            {
+                return '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+            }
+        };
+
+        /** @And a Sentry transport recording whatever the client sends */
+        $sentry = new RecordingSentry();
+
+        /** @And that client sending them with every event */
+        $sentry->client()->getOptions()->setTags(tags: $tags);
+
+        /** @And an error that a rule described */
+        $error = new ReportedError(
+            path: '/v1/orders',
+            method: 'GET',
+            status: Code::SERVICE_UNAVAILABLE,
+            priority: ReportingPriority::HIGH,
+            exception: new RuntimeException('Upstream down'),
+            mapped: new MappedError(code: 'UPSTREAM_UNAVAILABLE', status: 503, message: 'Try again soon.'),
+            correlationId: $correlationId
+        );
+
+        /** @When the error is reported */
+        SentryReporter::from(client: $sentry->client())->report(error: $error);
+
+        /** @Then the library keeps its own tags, and the other default still travels */
+        self::assertNotNull($sentry->sent);
+        self::assertEquals(
+            [
+                'service'        => 'payment',
+                'error_code'     => 'UPSTREAM_UNAVAILABLE',
+                'status_code'    => '503',
+                'error_mapped'   => 'true',
+                'correlation_id' => '0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b'
+            ],
+            $sentry->sent->getTags()
+        );
+    }
+
+    public function testInitializedWithThenTheSdkGathersNoPersonalDataByItself(): void
+    {
+        /** @Given the deployment values an application resolves from its environment */
+        $dsn = 'https://examplePublicKey@o0.ingest.sentry.io/1';
+
+        /** @When a reporter is built from them */
+        SentryReporter::initializedWith(dsn: $dsn, release: 'client-gateway@1.0.0', environment: 'development');
+
+        /** @Then no category that can hold personal data is gathered */
+        $collection = SentrySdk::getClient()->getOptions()->getDataCollection();
+        self::assertSame([], $collection->getHttpBodies());
+        self::assertSame(['inputs' => false, 'outputs' => false], $collection->getGenAi());
+        self::assertFalse($collection->shouldCollectQueues());
+        self::assertFalse($collection->shouldCollectUserInfo());
+        self::assertFalse($collection->shouldCollectDatabaseQueryData());
+        self::assertTrue($collection->getCookies()->isOff());
+        self::assertTrue($collection->getUrlQueryParams()->isOff());
+        self::assertTrue($collection->getStackFrameVariables()->isOff());
+
+        /** @And neither are the headers of a request and of a response */
+        $headers = $collection->getHttpHeaders();
+        self::assertTrue($headers['request']->isOff());
+        self::assertTrue($headers['response']->isOff());
     }
 
     public function testReportWhenRequestCarriesCorrelationIdThenEventIsTagged(): void
@@ -339,13 +361,13 @@ final class SentryReporterTest extends TestCase
         $handler = $this->createStub(RequestHandlerInterface::class);
         $handler->method('handle')->willThrowException(new Exception('Boom'));
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
-        /** @And a middleware reporting to that hub */
+        /** @And a middleware reporting to that client */
         $middleware = ErrorMiddleware::create()
             ->withMapping(mapping: new UnmappedExceptions())
-            ->withReporter(reporter: SentryReporter::from(hub: $sentry->hub()))
+            ->withReporter(reporter: SentryReporter::from(client: $sentry->client()))
             ->build();
 
         /** @When the middleware processes the request */
@@ -365,13 +387,13 @@ final class SentryReporterTest extends TestCase
         $handler = $this->createStub(RequestHandlerInterface::class);
         $handler->method('handle')->willThrowException(new Exception('Boom'));
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
-        /** @And a middleware reporting to that hub */
+        /** @And a middleware reporting to that client */
         $middleware = ErrorMiddleware::create()
             ->withMapping(mapping: new UnmappedExceptions())
-            ->withReporter(reporter: SentryReporter::from(hub: $sentry->hub()))
+            ->withReporter(reporter: SentryReporter::from(client: $sentry->client()))
             ->build();
 
         /** @When the middleware processes the request */
@@ -401,7 +423,7 @@ final class SentryReporterTest extends TestCase
             }
         };
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
         /** @And an error that a rule described */
@@ -417,7 +439,7 @@ final class SentryReporterTest extends TestCase
         );
 
         /** @When the error is reported */
-        SentryReporter::from(hub: $sentry->hub())->report(error: $error);
+        SentryReporter::from(client: $sentry->client())->report(error: $error);
 
         /** @Then the library keeps its own tags, and the other tag still travels */
         self::assertNotNull($sentry->sent);
@@ -442,7 +464,7 @@ final class SentryReporterTest extends TestCase
         $handler = $this->createStub(RequestHandlerInterface::class);
         $handler->method('handle')->willThrowException(new LogicException('Invalid payload'));
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
         /** @And a middleware whose filter adds back what no rule described */
@@ -450,7 +472,7 @@ final class SentryReporterTest extends TestCase
             ->withMapping(mapping: new UnprocessableExceptions())
             ->withReporter(
                 reporter: SentryReporter::from(
-                    hub: $sentry->hub(),
+                    client: $sentry->client(),
                     filter: ReportingFilter::SERVER_ERRORS_AND_UNMAPPED
                 )
             )
@@ -472,13 +494,13 @@ final class SentryReporterTest extends TestCase
         $handler = $this->createStub(RequestHandlerInterface::class);
         $handler->method('handle')->willThrowException(new Exception('Boom'));
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
-        /** @And a middleware reporting to that hub */
+        /** @And a middleware reporting to that client */
         $middleware = ErrorMiddleware::create()
             ->withMapping(mapping: new UnmappedExceptions())
-            ->withReporter(reporter: SentryReporter::from(hub: $sentry->hub()))
+            ->withReporter(reporter: SentryReporter::from(client: $sentry->client()))
             ->build();
 
         /** @When the middleware processes the request */
@@ -504,7 +526,7 @@ final class SentryReporterTest extends TestCase
         );
 
         /** @Then the release is absent instead of an empty one */
-        self::assertNull(SentrySdk::getCurrentHub()->getClient()?->getOptions()->getRelease());
+        self::assertNull(SentrySdk::getClient()->getOptions()->getRelease());
     }
 
     public function testReportWhenALayerBelowTagsTheRequestThenTheEventCarriesIt(): void
@@ -519,13 +541,13 @@ final class SentryReporterTest extends TestCase
             failure: new RuntimeException('Upstream down')
         );
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
-        /** @And a middleware reporting to that hub */
+        /** @And a middleware reporting to that client */
         $middleware = ErrorMiddleware::create()
             ->withMapping(mapping: new UnavailableExceptions())
-            ->withReporter(reporter: SentryReporter::from(hub: $sentry->hub()))
+            ->withReporter(reporter: SentryReporter::from(client: $sentry->client()))
             ->build();
 
         /** @When the middleware processes the request */
@@ -555,7 +577,7 @@ final class SentryReporterTest extends TestCase
             }
         };
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
         /** @And an error that a rule described */
@@ -570,7 +592,7 @@ final class SentryReporterTest extends TestCase
         );
 
         /** @When the error is reported */
-        SentryReporter::from(hub: $sentry->hub())->report(error: $error);
+        SentryReporter::from(client: $sentry->client())->report(error: $error);
 
         /** @Then the library keeps its own tags, and the other tag still travels */
         self::assertNotNull($sentry->sent);
@@ -597,7 +619,7 @@ final class SentryReporterTest extends TestCase
             new ContextualException(tags: ['service' => 'identity'], status: Code::NOT_FOUND->value)
         );
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
         /** @And a middleware whose filter adds back what no rule described */
@@ -605,7 +627,7 @@ final class SentryReporterTest extends TestCase
             ->withMapping(mapping: new UnmappedExceptions())
             ->withReporter(
                 reporter: SentryReporter::from(
-                    hub: $sentry->hub(),
+                    client: $sentry->client(),
                     filter: ReportingFilter::SERVER_ERRORS_AND_UNMAPPED
                 )
             )
@@ -629,13 +651,13 @@ final class SentryReporterTest extends TestCase
         $handler = $this->createStub(RequestHandlerInterface::class);
         $handler->method('handle')->willThrowException(new ContextualException(tags: ['service' => 'payment']));
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
-        /** @And a middleware reporting to that hub */
+        /** @And a middleware reporting to that client */
         $middleware = ErrorMiddleware::create()
             ->withMapping(mapping: new UnavailableExceptions())
-            ->withReporter(reporter: SentryReporter::from(hub: $sentry->hub()))
+            ->withReporter(reporter: SentryReporter::from(client: $sentry->client()))
             ->build();
 
         /** @When the middleware processes the request */
@@ -656,13 +678,13 @@ final class SentryReporterTest extends TestCase
         $handler = $this->createStub(RequestHandlerInterface::class);
         $handler->method('handle')->willThrowException(new Exception('Boom'));
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
-        /** @And a middleware reporting to that hub */
+        /** @And a middleware reporting to that client */
         $middleware = ErrorMiddleware::create()
             ->withMapping(mapping: new UnmappedExceptions())
-            ->withReporter(reporter: SentryReporter::from(hub: $sentry->hub()))
+            ->withReporter(reporter: SentryReporter::from(client: $sentry->client()))
             ->build();
 
         /** @When the middleware processes the request */
@@ -671,22 +693,6 @@ final class SentryReporterTest extends TestCase
         /** @Then a condition nobody described reaches the provider at the top of the scale */
         self::assertNotNull($sentry->sent);
         self::assertEquals(Severity::fatal(), $sentry->sent->getLevel());
-    }
-
-    public function testInitializedWithThenTheCurrentHubCarriesTheDeploymentValues(): void
-    {
-        /** @Given the deployment values an application resolves from its environment */
-        $dsn = 'https://examplePublicKey@o0.ingest.sentry.io/1';
-
-        /** @When a reporter is built from them */
-        SentryReporter::initializedWith(dsn: $dsn, release: 'client-gateway@1.0.0', environment: 'development');
-
-        /** @Then the SDK is booted and its hub is the current one, carrying those values */
-        $options = SentrySdk::getCurrentHub()->getClient()?->getOptions();
-        self::assertNotNull($options);
-        self::assertSame('client-gateway@1.0.0', $options->getRelease());
-        self::assertSame('development', $options->getEnvironment());
-        self::assertSame('1', $options->getDsn()?->getProjectId());
     }
 
     public function testReportWhenTheConsumerReplacesTheRuleThenItsPriorityDecides(): void
@@ -698,7 +704,7 @@ final class SentryReporterTest extends TestCase
         $handler = $this->createStub(RequestHandlerInterface::class);
         $handler->method('handle')->willThrowException(new RuntimeException('Upstream down'));
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
         /** @And a middleware whose consumer decided a 5xx deserves no interruption */
@@ -707,7 +713,7 @@ final class SentryReporterTest extends TestCase
             ->withPriority(
                 resolver: static fn(?MappedError $mapped, Code $status): ReportingPriority => ReportingPriority::LOW
             )
-            ->withReporter(reporter: SentryReporter::from(hub: $sentry->hub()))
+            ->withReporter(reporter: SentryReporter::from(client: $sentry->client()))
             ->build();
 
         /** @When the middleware processes the request */
@@ -727,7 +733,7 @@ final class SentryReporterTest extends TestCase
         $handler = $this->createStub(RequestHandlerInterface::class);
         $handler->method('handle')->willThrowException(new RuntimeException('Upstream down'));
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
         /** @And a middleware whose filter adds back what no rule described */
@@ -735,7 +741,7 @@ final class SentryReporterTest extends TestCase
             ->withMapping(mapping: new UnavailableExceptions())
             ->withReporter(
                 reporter: SentryReporter::from(
-                    hub: $sentry->hub(),
+                    client: $sentry->client(),
                     filter: ReportingFilter::SERVER_ERRORS_AND_UNMAPPED
                 )
             )
@@ -758,7 +764,7 @@ final class SentryReporterTest extends TestCase
         $handler = $this->createStub(RequestHandlerInterface::class);
         $handler->method('handle')->willThrowException(new LogicException('Invalid payload'));
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
         /** @And a middleware whose filter keeps every handled error */
@@ -766,7 +772,7 @@ final class SentryReporterTest extends TestCase
             ->withMapping(mapping: new UnprocessableExceptions())
             ->withReporter(
                 reporter: SentryReporter::from(
-                    hub: $sentry->hub(),
+                    client: $sentry->client(),
                     filter: ReportingFilter::EVERY_ERROR
                 )
             )
@@ -789,13 +795,13 @@ final class SentryReporterTest extends TestCase
         $handler = $this->createStub(RequestHandlerInterface::class);
         $handler->method('handle')->willThrowException(new Exception('Boom'));
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
-        /** @And a middleware reporting to that hub */
+        /** @And a middleware reporting to that client */
         $middleware = ErrorMiddleware::create()
             ->withMapping(mapping: new UnmappedExceptions())
-            ->withReporter(reporter: SentryReporter::from(hub: $sentry->hub()))
+            ->withReporter(reporter: SentryReporter::from(client: $sentry->client()))
             ->build();
 
         /** @When the middleware processes the request through a stack that names the route */
@@ -822,13 +828,13 @@ final class SentryReporterTest extends TestCase
             new PrioritizedException(priority: ReportingPriority::CRITICAL)
         );
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
-        /** @And a middleware reporting to that hub */
+        /** @And a middleware reporting to that client */
         $middleware = ErrorMiddleware::create()
             ->withMapping(mapping: new UnavailableExceptions())
-            ->withReporter(reporter: SentryReporter::from(hub: $sentry->hub()))
+            ->withReporter(reporter: SentryReporter::from(client: $sentry->client()))
             ->build();
 
         /** @When the middleware processes the request */
@@ -848,7 +854,7 @@ final class SentryReporterTest extends TestCase
         $handler = $this->createStub(RequestHandlerInterface::class);
         $handler->method('handle')->willThrowException(new Exception('Boom', Code::NOT_FOUND->value));
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
         /** @And a middleware whose filter adds back what no rule described */
@@ -856,7 +862,7 @@ final class SentryReporterTest extends TestCase
             ->withMapping(mapping: new UnmappedExceptions())
             ->withReporter(
                 reporter: SentryReporter::from(
-                    hub: $sentry->hub(),
+                    client: $sentry->client(),
                     filter: ReportingFilter::SERVER_ERRORS_AND_UNMAPPED
                 )
             )
@@ -870,24 +876,37 @@ final class SentryReporterTest extends TestCase
         self::assertSame('404', $sentry->sent->getTags()['status_code']);
     }
 
+    public function testInitializedWithThenTheCurrentClientCarriesTheDeploymentValues(): void
+    {
+        /** @Given the deployment values an application resolves from its environment */
+        $dsn = 'https://examplePublicKey@o0.ingest.sentry.io/1';
+
+        /** @When a reporter is built from them */
+        SentryReporter::initializedWith(dsn: $dsn, release: 'client-gateway@1.0.0', environment: 'development');
+
+        /** @Then the SDK is booted and its client is the current one, carrying those values */
+        $options = SentrySdk::getClient()->getOptions();
+        self::assertSame('client-gateway@1.0.0', $options->getRelease());
+        self::assertSame('development', $options->getEnvironment());
+        self::assertSame('1', $options->getDsn()?->getProjectId());
+    }
+
     public function testReportWhenEachRequestHasItsContextThenTheEventCarriesItsScope(): void
     {
-        /** @Given a Sentry transport recording whatever the hub sends */
+        /** @Given a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
-        /** @And its hub as the current one of a worker */
-        SentrySdk::setCurrentHub(hub: $sentry->hub());
+        /** @And its client as the current one of a worker */
+        SentrySdk::init(client: $sentry->client());
 
         /** @And a reporter wired when the worker started */
-        $reporter = SentryReporter::from(hub: SentrySdk::getCurrentHub());
+        $reporter = SentryReporter::from(client: SentrySdk::getClient());
 
         /** @And a request served in a context of its own */
         SentrySdk::startContext();
 
         /** @And what that request left in the scope of its context */
-        SentrySdk::getCurrentHub()->configureScope(callback: static function (Scope $scope): void {
-            $scope->setTag(key: 'tenant', value: 'acme');
-        });
+        SentrySdk::getIsolationScope()->setTag(key: 'tenant', value: 'acme');
 
         /** @When an error of that request is reported */
         $reporter->report(error: new ReportedError(
@@ -908,13 +927,13 @@ final class SentryReporterTest extends TestCase
         /** @Given a request */
         $request = new ServerRequest('POST', '/v1/sessions');
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
-        /** @And a middleware reporting to a hub the application holds */
+        /** @And a middleware reporting to a client the application holds */
         $middleware = ErrorMiddleware::create()
             ->withMapping(mapping: new UnmappedExceptions())
-            ->withReporter(reporter: SentryReporter::from(hub: $sentry->hub()))
+            ->withReporter(reporter: SentryReporter::from(client: $sentry->client()))
             ->build();
 
         /** @When the middleware handles a login that fails with the password in two chained exceptions */
@@ -933,43 +952,6 @@ final class SentryReporterTest extends TestCase
         self::assertSame([], array_filter(array_map(static fn(Frame $frame): array => $frame->getVars(), $frames)));
     }
 
-    public function testReportWhenTheHubHasDefaultTagsThenTheExceptionAndTheRequestWin(): void
-    {
-        /** @Given a Sentry transport recording whatever the hub sends */
-        $sentry = new RecordingSentry();
-
-        /** @And the client of that hub sending default tags with every event */
-        $sentry->hub()->getClient()?->getOptions()->setTags(
-            tags: ['zone' => 'default', 'region' => 'default', 'service' => 'default']
-        );
-
-        /** @And an error whose request and exception refine two of them */
-        $error = new ReportedError(
-            path: '/v1/orders',
-            method: 'GET',
-            status: Code::SERVICE_UNAVAILABLE,
-            priority: ReportingPriority::HIGH,
-            exception: new ContextualException(tags: ['region' => 'exception']),
-            tags: ['zone' => 'request', 'region' => 'request']
-        );
-
-        /** @When the error is reported */
-        SentryReporter::from(hub: $sentry->hub())->report(error: $error);
-
-        /** @Then the default travels only where nobody refined it */
-        self::assertNotNull($sentry->sent);
-        self::assertEquals(
-            [
-                'zone'         => 'request',
-                'region'       => 'exception',
-                'service'      => 'default',
-                'status_code'  => '503',
-                'error_mapped' => 'false'
-            ],
-            $sentry->sent->getTags()
-        );
-    }
-
     public function testReportWhenExceptionCarriesNoContextThenNothingIsAddedToTheEvent(): void
     {
         /** @Given a request */
@@ -979,13 +961,13 @@ final class SentryReporterTest extends TestCase
         $handler = $this->createStub(RequestHandlerInterface::class);
         $handler->method('handle')->willThrowException(new RuntimeException('Upstream down'));
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
-        /** @And a middleware reporting to that hub */
+        /** @And a middleware reporting to that client */
         $middleware = ErrorMiddleware::create()
             ->withMapping(mapping: new UnavailableExceptions())
-            ->withReporter(reporter: SentryReporter::from(hub: $sentry->hub()))
+            ->withReporter(reporter: SentryReporter::from(client: $sentry->client()))
             ->build();
 
         /** @When the middleware processes the request */
@@ -1008,13 +990,13 @@ final class SentryReporterTest extends TestCase
             new PrioritizedException(priority: ReportingPriority::LOW)
         );
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
-        /** @And a middleware reporting to that hub */
+        /** @And a middleware reporting to that client */
         $middleware = ErrorMiddleware::create()
             ->withMapping(mapping: new UnavailableExceptions())
-            ->withReporter(reporter: SentryReporter::from(hub: $sentry->hub()))
+            ->withReporter(reporter: SentryReporter::from(client: $sentry->client()))
             ->build();
 
         /** @When the middleware processes the request */
@@ -1025,12 +1007,74 @@ final class SentryReporterTest extends TestCase
         self::assertEquals(Severity::info(), $sentry->sent->getLevel());
     }
 
+    public function testReportWhenTheApplicationCapturedTheExceptionThenItIsSentOnlyOnce(): void
+    {
+        /** @Given a client with the integrations that the SDK has by default */
+        $sentry = new RecordingSentry(defaultIntegrations: true);
+        SentrySdk::init(client: $sentry->client());
+
+        /** @And an exception that the application captured by itself */
+        $exception = new RuntimeException('Down.');
+        captureException(exception: $exception);
+        $captured = $sentry->sent;
+
+        /** @When the same exception is reported */
+        SentryReporter::from(client: $sentry->client())->report(error: new ReportedError(
+            path: '/v1/orders',
+            method: 'GET',
+            status: Code::SERVICE_UNAVAILABLE,
+            priority: ReportingPriority::HIGH,
+            exception: $exception
+        ));
+
+        /** @Then the event of the application is the only one */
+        self::assertNotNull($captured);
+        self::assertSame($captured, $sentry->sent);
+    }
+
+    public function testReportWhenTheClientHasDefaultTagsThenTheExceptionAndTheRequestWin(): void
+    {
+        /** @Given a Sentry transport recording whatever the client sends */
+        $sentry = new RecordingSentry();
+
+        /** @And that client sending default tags with every event */
+        $sentry->client()->getOptions()->setTags(
+            tags: ['zone' => 'default', 'region' => 'default', 'service' => 'default']
+        );
+
+        /** @And an error whose request and exception refine two of them */
+        $error = new ReportedError(
+            path: '/v1/orders',
+            method: 'GET',
+            status: Code::SERVICE_UNAVAILABLE,
+            priority: ReportingPriority::HIGH,
+            exception: new ContextualException(tags: ['region' => 'exception']),
+            tags: ['zone' => 'request', 'region' => 'request']
+        );
+
+        /** @When the error is reported */
+        SentryReporter::from(client: $sentry->client())->report(error: $error);
+
+        /** @Then the default travels only where nobody refined it */
+        self::assertNotNull($sentry->sent);
+        self::assertEquals(
+            [
+                'zone'         => 'request',
+                'region'       => 'exception',
+                'service'      => 'default',
+                'status_code'  => '503',
+                'error_mapped' => 'false'
+            ],
+            $sentry->sent->getTags()
+        );
+    }
+
     public function testReportWhenTheLibraryHasNoValueForABuiltInNameThenTheOwnTagTravels(): void
     {
         /** @Given the tags of an exception, named as two that depend on the rule and on the identifier */
         $tags = ['error_code' => 'OWN_CODE', 'correlation_id' => 'own-identifier'];
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
         /** @And an error with no rule and no identifier */
@@ -1043,7 +1087,7 @@ final class SentryReporterTest extends TestCase
         );
 
         /** @When the error is reported */
-        SentryReporter::from(hub: $sentry->hub())->report(error: $error);
+        SentryReporter::from(client: $sentry->client())->report(error: $error);
 
         /** @Then nothing collides, so both travel */
         self::assertNotNull($sentry->sent);
@@ -1067,13 +1111,13 @@ final class SentryReporterTest extends TestCase
             failure: new ContextualException(tags: ['404' => 'exception'])
         );
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
-        /** @And a middleware reporting to that hub */
+        /** @And a middleware reporting to that client */
         $middleware = ErrorMiddleware::create()
             ->withMapping(mapping: new UnavailableExceptions())
-            ->withReporter(reporter: SentryReporter::from(hub: $sentry->hub()))
+            ->withReporter(reporter: SentryReporter::from(client: $sentry->client()))
             ->build();
 
         /** @When the middleware processes a request */
@@ -1102,13 +1146,39 @@ final class SentryReporterTest extends TestCase
         /** @Then the reports go to that project */
         self::assertSame(
             'https://examplePublicKey@o0.ingest.sentry.io/1',
-            (string)SentrySdk::getCurrentHub()->getClient()?->getOptions()->getDsn()
+            (string)SentrySdk::getClient()->getOptions()->getDsn()
         );
+    }
+
+    public function testReportWhenTheCurrentClientIsAnotherThenOnlyTheOneOfTheReporterSends(): void
+    {
+        /** @Given a client that the application uses for everything else */
+        $current = new RecordingSentry();
+        SentrySdk::init(client: $current->client());
+
+        /** @And another client for the errors */
+        $sentry = new RecordingSentry();
+
+        /** @When an error is reported to the second one */
+        SentryReporter::from(client: $sentry->client())->report(error: new ReportedError(
+            path: '/v1/orders',
+            method: 'GET',
+            status: Code::SERVICE_UNAVAILABLE,
+            priority: ReportingPriority::HIGH,
+            exception: new RuntimeException('Down.')
+        ));
+
+        /** @Then only the second one sends it */
+        self::assertNull($current->sent);
+        self::assertNotNull($sentry->sent);
+
+        /** @And the first one is still the current client */
+        self::assertSame($current->client(), SentrySdk::getClient());
     }
 
     public function testReportWhenTheExceptionHasNoTextForATagThenTheOneOfTheRequestTravels(): void
     {
-        /** @Given a Sentry transport recording whatever the hub sends */
+        /** @Given a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
         /** @And an error whose request has a tag that the exception leaves empty */
@@ -1122,30 +1192,11 @@ final class SentryReporterTest extends TestCase
         );
 
         /** @When the error is reported */
-        SentryReporter::from(hub: $sentry->hub())->report(error: $error);
+        SentryReporter::from(client: $sentry->client())->report(error: $error);
 
         /** @Then the event has the tag of the request */
         self::assertNotNull($sentry->sent);
         self::assertSame('acme', $sentry->sent->getTags()['tenant']);
-    }
-
-    public function testReportWhenNoHubHasAClientThenTheErrorStillReachesTheOneOfTheReporter(): void
-    {
-        /** @Given a current hub with no client */
-        SentrySdk::init();
-
-        /** @And another hub with no client that expects the error */
-        $hub = $this->createMock(HubInterface::class);
-        $hub->expects(self::once())->method('withScope');
-
-        /** @When an error is reported to that hub */
-        SentryReporter::from(hub: $hub)->report(error: new ReportedError(
-            path: '/v1/orders',
-            method: 'GET',
-            status: Code::SERVICE_UNAVAILABLE,
-            priority: ReportingPriority::HIGH,
-            exception: new RuntimeException('Down.')
-        ));
     }
 
     public function testReportWhenTheExceptionCannotNameItsTagsThenTheOnesOfTheRequestTravel(): void
@@ -1153,13 +1204,13 @@ final class SentryReporterTest extends TestCase
         /** @Given a layer tagging the request, and an exception that cannot name its own tags */
         $handler = new TaggingHandler(key: 'tenant', value: 'acme', failure: new UnavailableContext());
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
-        /** @And a middleware reporting to that hub */
+        /** @And a middleware reporting to that client */
         $middleware = ErrorMiddleware::create()
             ->withMapping(mapping: new UnavailableExceptions())
-            ->withReporter(reporter: SentryReporter::from(hub: $sentry->hub()))
+            ->withReporter(reporter: SentryReporter::from(client: $sentry->client()))
             ->build();
 
         /** @When the middleware processes a request */
@@ -1194,8 +1245,7 @@ final class SentryReporterTest extends TestCase
             ]);
 
         /** @When the SDK runs the hook it calls before sending */
-        $options = SentrySdk::getCurrentHub()->getClient()?->getOptions();
-        self::assertNotNull($options);
+        $options = SentrySdk::getClient()->getOptions();
         $sent = ($options->getBeforeSendCallback())($event, null);
 
         /** @Then the event leaves without the request and without the user */
@@ -1216,13 +1266,13 @@ final class SentryReporterTest extends TestCase
             failure: new ContextualException(tags: ['service' => 'payment'])
         );
 
-        /** @And a Sentry transport recording whatever the hub sends */
+        /** @And a Sentry transport recording whatever the client sends */
         $sentry = new RecordingSentry();
 
-        /** @And a middleware reporting to that hub */
+        /** @And a middleware reporting to that client */
         $middleware = ErrorMiddleware::create()
             ->withMapping(mapping: new UnavailableExceptions())
-            ->withReporter(reporter: SentryReporter::from(hub: $sentry->hub()))
+            ->withReporter(reporter: SentryReporter::from(client: $sentry->client()))
             ->build();
 
         /** @When the middleware processes the request */
