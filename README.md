@@ -2,8 +2,6 @@
 
 [![License](https://img.shields.io/badge/license-MIT-green)](https://github.com/tiny-blocks/http-error-handler/blob/main/LICENSE)
 
-Documentation: [tiny-blocks.github.io/http-error-handler](https://tiny-blocks.github.io/http-error-handler/)
-
 * [Overview](#overview)
 * [Installation](#installation)
 * [How to use](#how-to-use)
@@ -55,6 +53,8 @@ A PSR-15 middleware that catches the exceptions of an HTTP application and answe
 exception becomes which code, status, and message.
 
 It can also log each error and report it to an error tracker. A reporter for Sentry comes with the library.
+
+Documentation: [tiny-blocks.github.io/http-error-handler](https://tiny-blocks.github.io/http-error-handler/)
 
 ## Installation
 
