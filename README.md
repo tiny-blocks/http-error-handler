@@ -2,6 +2,8 @@
 
 [![License](https://img.shields.io/badge/license-MIT-green)](https://github.com/tiny-blocks/http-error-handler/blob/main/LICENSE)
 
+Documentation: [tiny-blocks.github.io/http-error-handler](https://tiny-blocks.github.io/http-error-handler/)
+
 * [Overview](#overview)
 * [Installation](#installation)
 * [How to use](#how-to-use)
