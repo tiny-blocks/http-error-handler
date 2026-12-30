@@ -34,19 +34,19 @@
         "psr/http-server-handler": "^1.0",
         "psr/http-server-middleware": "^1.0",
         "psr/log": "^3.0",
-        "tiny-blocks/collection": "^2.7",
-        "tiny-blocks/http": "^8.3",
-        "tiny-blocks/http-correlation-id": "^2.1"
+        "tiny-blocks/collection": "^2.10",
+        "tiny-blocks/http": "^9.0",
+        "tiny-blocks/http-correlation-id": "^2.4"
     },
     "require-dev": {
-        "ergebnis/composer-normalize": "^2.54",
-        "guzzlehttp/psr7": "^3.2",
+        "ergebnis/composer-normalize": "^2.59",
+        "guzzlehttp/psr7": "^3.7",
         "infection/infection": "^0.35",
         "phpstan/phpstan": "^2.4",
-        "phpunit/phpunit": "^13.4",
+        "phpunit/phpunit": "^13.5",
         "sentry/sentry": "^5.0",
-        "slevomat/coding-standard": "^8.31",
-        "slim/slim": "^4.15",
+        "slevomat/coding-standard": "^8.32",
+        "slim/slim": "^4.16",
         "squizlabs/php_codesniffer": "^4.0"
     },
     "conflict": {
