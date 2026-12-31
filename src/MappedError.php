@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace TinyBlocks\Http\ErrorHandler;
 
 use TinyBlocks\Http\Code;
-use TinyBlocks\Http\ErrorHandler\Exceptions\HttpHeaderMalformed;
 use TinyBlocks\Http\ErrorHandler\Exceptions\HttpStatusOutOfRange;
 use TinyBlocks\Http\ErrorHandler\Internal\Response\HeaderField;
 
@@ -34,14 +33,7 @@ final readonly class MappedError
         $fields = [];
 
         foreach ($headers as $name => $value) {
-            $field = HeaderField::from(name: (string)$name, value: $value);
-            $refusal = $field->refusal();
-
-            if (!is_null($refusal)) {
-                throw new HttpHeaderMalformed(message: $refusal);
-            }
-
-            $fields[$name] = $field->value;
+            $fields[$name] = HeaderField::from(name: (string)$name, value: $value)->value;
         }
 
         $this->code = $code;

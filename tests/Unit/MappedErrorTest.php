@@ -8,6 +8,7 @@ use GuzzleHttp\Psr7\Uri;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
+use stdClass;
 use TinyBlocks\Http\Code;
 use TinyBlocks\Http\ErrorHandler\Exceptions\HttpHeaderMalformed;
 use TinyBlocks\Http\ErrorHandler\Exceptions\HttpStatusOutOfRange;
@@ -246,6 +247,28 @@ final class MappedErrorTest extends TestCase
 
         /** @When constructing a MappedError with that header */
         new MappedError(code: 'ERR', status: 422, message: 'An error occurred.', headers: $headers);
+    }
+
+    #[DataProvider('headersWithoutTextProvider')]
+    public function testConstructionWhenHeaderValueHasNoTextThenHttpHeaderMalformedIsThrown(array $headers): void
+    {
+        /** @Given a header whose value cannot be written as text */
+
+        /** @Then a malformed header exception should be thrown, instead of the header being lost */
+        $this->expectException(HttpHeaderMalformed::class);
+        $this->expectExceptionMessage('HTTP header <Retry-After> is malformed.');
+
+        /** @When constructing a MappedError with that header */
+        new MappedError(code: 'ERR', status: 503, message: 'An error occurred.', headers: $headers);
+    }
+
+    public static function headersWithoutTextProvider(): array
+    {
+        return [
+            'Null'         => ['headers' => ['Retry-After' => null]],
+            'Nested list'  => ['headers' => ['Retry-After' => [['60']]]],
+            'Empty object' => ['headers' => ['Retry-After' => new stdClass()]]
+        ];
     }
 
     public static function trailersOnlyTeHeadersProvider(): array
