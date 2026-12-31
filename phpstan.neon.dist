@@ -20,6 +20,9 @@ parameters:
         # The tags reach the event untyped; root cause is the same as above.
         - identifier: argument.type
           path: src/Reporters/SentryReporter.php
+        # The value of a header is any type until the http library accepts or refuses it.
+        - identifier: argument.type
+          path: src/Internal/Response/HeaderField.php
         # Header values reach the response untyped; root cause is the same as the MappedError entry above.
         - identifier: argument.type
           path: src/Internal/Response/RenderedResponse.php
