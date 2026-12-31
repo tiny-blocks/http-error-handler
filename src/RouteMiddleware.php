@@ -27,7 +27,6 @@ use TinyBlocks\Http\ErrorHandler\Internal\ResolvedRoute;
  */
 final readonly class RouteMiddleware implements MiddlewareInterface
 {
-    /** @param Closure(ServerRequestInterface): ?string $resolver */
     private function __construct(private Closure $resolver)
     {
     }

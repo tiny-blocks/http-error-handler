@@ -107,7 +107,8 @@ The position of the middleware decides what it catches. In Slim, the last middle
 ```php
 $application->add($errorMiddleware);
 $application->add($logMiddleware);
-$application->add($correlationIdMiddleware); # Runs first.
+# Runs first.
+$application->add($correlationIdMiddleware);
 ```
 
 | Other middleware                                | Runs                                                        |
@@ -133,6 +134,17 @@ $middleware = ErrorMiddleware::create()->withMapping(mapping: new OrderException
 
 Creates the middleware from all its parts at once, without defaults except the reporter. The builder calls it. Prefer
 [ErrorMiddleware::create](#errormiddlewarecreate), which asks only for a mapping.
+
+```php
+$middleware = ErrorMiddleware::build(
+    logger: null,
+    message: static fn(ErrorPayload $payload): string => $payload->message,
+    mappings: new OrderExceptionMapping()->mappings(),
+    priority: ReportingPriority::from(...),
+    settings: ErrorHandlingSettings::default(),
+    fallbackOnUnmapped: true
+);
+```
 
 ### ErrorMiddlewareBuilder
 
@@ -235,6 +247,11 @@ $builder = ErrorMiddleware::create()->withFallbackOnUnmapped(fallbackOnUnmapped:
 
 Creates the [ErrorMiddleware](#errormiddleware).
 
+```php
+$middleware = ErrorMiddleware::create()->withMapping(mapping: new OrderExceptionMapping())->build();
+$middleware->process($request, $handler)->getStatusCode(); # 404
+```
+
 Raises `MappingNotConfigured` when there is no mapping.
 
 ### ExceptionMapping
@@ -245,6 +262,11 @@ implementation.
 #### ExceptionMapping::mappings
 
 Returns the [ExceptionMappingTable](#exceptionmappingtable) with the rules of this mapping.
+
+```php
+$table = new OrderExceptionMapping()->mappings();
+$table->mapTo(exception: new OutOfBoundsException())->message; # The order does not exist.
+```
 
 ### ExceptionMappingTable
 
@@ -257,6 +279,10 @@ A rule opens with `when`, `whenAny`, or `whenSubclassOf`, and is closed by an
 #### ExceptionMappingTable::create
 
 Creates a table without rules.
+
+```php
+ExceptionMappingTable::create()->mapTo(exception: new DomainException()); # null
+```
 
 #### ExceptionMappingTable::when
 
@@ -308,7 +334,8 @@ $table->mapTo(exception: new DomainException())->code; # ORDER_REFUSED
 $table->mapTo(exception: new LogicException());        # null
 ```
 
-It lets through what the closure of [ExceptionMappingRule::resolvesWith](#exceptionmappingruleresolveswith) throws.
+It lets through any `Throwable` that the closure of
+[ExceptionMappingRule::resolvesWith](#exceptionmappingruleresolveswith) throws.
 
 ### ExceptionMappingRule
 
@@ -549,6 +576,13 @@ Receives a [ReportedError](#reportederror) and forwards it. It may throw, and th
 after the entry is logged and before the response is sent, so a slow one delays it. When the destination is reached over
 the network, wrap the reporter in a [DeferredErrorReporter](#deferrederrorreporter).
 
+```php
+$exception = new RuntimeException(message: 'The carrier did not answer.');
+$error = new ReportedError('/orders/42', 'GET', Code::BAD_GATEWAY, ReportingPriority::HIGH, $exception);
+new AuditReporter(filter: ReportingFilter::SERVER_ERRORS)->report(error: $error);
+# GET /orders/42 answered 502
+```
+
 ### ReportedError
 
 What a reporter receives.
@@ -570,6 +604,12 @@ The path has identifiers, so do not use it as the label of a metric. Use the rou
 
 Tells whether a rule matched the exception.
 
+```php
+$exception = new RuntimeException(message: 'The carrier did not answer.');
+$error = new ReportedError('/orders/42', 'GET', Code::INTERNAL_SERVER_ERROR, ReportingPriority::CRITICAL, $exception);
+$error->wasMapped(); # false
+```
+
 ### ReportingFilter
 
 Decides which errors are worth reporting.
@@ -583,6 +623,12 @@ Decides which errors are worth reporting.
 #### ReportingFilter::accepts
 
 Tells whether an error passes the filter. [ErrorReporter](#errorreporter) has a reporter that calls it.
+
+```php
+$error = new ReportedError('/orderz', 'GET', Code::NOT_FOUND, ReportingPriority::MEDIUM, new RuntimeException());
+ReportingFilter::SERVER_ERRORS->accepts(error: $error);              # false
+ReportingFilter::SERVER_ERRORS_AND_UNMAPPED->accepts(error: $error); # true
+```
 
 ### ReportingContext
 
@@ -609,6 +655,10 @@ final class CarrierUnavailable extends RuntimeException implements ReportingCont
 Returns the tags, each one a text under its name. They are not in `ReportedError::$tags`, so a reporter of yours reads
 them from the exception. Trackers index each tag, so use stable names and values from a small set. In Sentry, four names
 belong to [SentryReporter](#sentryreporter).
+
+```php
+new CarrierUnavailable()->reportingTags(); # ['service' => 'carrier']
+```
 
 ### ReportingTags
 
@@ -646,6 +696,12 @@ $tags->toArray(); # ['organization_id' => 'acme']
 #### ReportingTags::toArray
 
 Returns the values under their names. A name that is a whole number, such as `404`, becomes an `int` key.
+
+```php
+$tags = ReportingTags::pending();
+$tags->add(key: '404', value: 'order');
+$tags->toArray(); # [404 => 'order']
+```
 
 ### ReportingPriority
 
@@ -693,6 +749,10 @@ final class PaymentTimedOut extends RuntimeException implements PrioritizedError
 #### PrioritizedError::reportingPriority
 
 Returns the priority of the failure.
+
+```php
+new PaymentTimedOut()->reportingPriority(); # ReportingPriority::CRITICAL
+```
 
 ### RouteMiddleware
 
@@ -778,7 +838,8 @@ receives:
 | Transaction      | The matched route, when it is known.                                         |
 
 The first four tags belong to the library. When it sends one of them, a tag of yours with the same name is not sent. An
-exception that your application already captured in the same request is not sent again.
+exception that your application already captured in the same request is not sent again, unless `default_integrations` is
+off in the SDK options.
 
 The arguments of the functions in a stack trace are never sent.
 
@@ -874,6 +935,10 @@ $table->mapTo(exception: new PDOException(message: 'Connection lost.')); # null
 #### ExceptionMatcher::matches
 
 Returns `true` when the rule applies to the exception.
+
+```php
+new DuplicateKey()->matches(exception: new DomainException()); # false
+```
 
 ## FAQ
 

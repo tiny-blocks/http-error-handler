@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace TinyBlocks\Http\ErrorHandler\Reporters;
+namespace TinyBlocks\Http\ErrorHandler\Internal\Reporting;
 
 use Test\TinyBlocks\Http\ErrorHandler\Unit\ProcessMock;
 
@@ -12,7 +12,9 @@ use function register_shutdown_function as registerShutdownFunction;
 
 function function_exists(string $function): bool
 {
-    return ProcessMock::isRunning() ? ProcessMock::closesAnswers() : functionExists($function);
+    return ProcessMock::isRunning() && $function === 'fastcgi_finish_request'
+        ? ProcessMock::closesAnswers()
+        : functionExists($function);
 }
 
 function fastcgi_finish_request(): bool

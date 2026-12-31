@@ -13,7 +13,6 @@ use TinyBlocks\Http\ErrorHandler\ReportingPriority;
 
 final readonly class PriorityRule
 {
-    /** @param Closure(?MappedError, Code): ReportingPriority $resolver */
     public function __construct(private Closure $resolver)
     {
     }
