@@ -10,7 +10,6 @@ use TinyBlocks\Http\ErrorHandler\ErrorPayload;
 
 final readonly class MessageRule
 {
-    /** @param Closure(ErrorPayload, ServerRequestInterface): string $resolver */
     public function __construct(private Closure $resolver)
     {
     }

@@ -6,7 +6,7 @@ namespace TinyBlocks\Http\ErrorHandler;
 
 use TinyBlocks\Http\Code;
 use TinyBlocks\Http\ErrorHandler\Exceptions\HttpStatusOutOfRange;
-use TinyBlocks\Http\ErrorHandler\Internal\Response\HeaderField;
+use TinyBlocks\Http\ErrorHandler\Internal\Response\HeaderFields;
 
 /**
  * Describes an exception that has been mapped to a structured HTTP error response, with a
@@ -30,16 +30,10 @@ final readonly class MappedError
             throw new HttpStatusOutOfRange(message: sprintf($template, $statusCode));
         }
 
-        $fields = [];
-
-        foreach ($headers as $name => $value) {
-            $fields[$name] = HeaderField::from(name: (string)$name, value: $value)->value;
-        }
-
         $this->code = $code;
         $this->status = $statusCode;
         $this->details = [];
-        $this->headers = $fields;
+        $this->headers = HeaderFields::from(headers: $headers)->values;
         $this->message = $message;
     }
 

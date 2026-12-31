@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace TinyBlocks\Http\ErrorHandler\Reporters;
 
-use TinyBlocks\Collection\Collection;
 use TinyBlocks\Http\ErrorHandler\ErrorReporter;
 use TinyBlocks\Http\ErrorHandler\Internal\Reporting\ContainedErrorReporter;
+use TinyBlocks\Http\ErrorHandler\Internal\Reporting\PendingErrors;
 use TinyBlocks\Http\ErrorHandler\ReportedError;
 
 /**
@@ -23,12 +23,9 @@ use TinyBlocks\Http\ErrorHandler\ReportedError;
  * <p>A process that serves many requests calls {@see DeferredErrorReporter::flush()} after each answer. Without it the
  * errors stay in memory until the process ends, and leave with the scope of another request.</p>
  */
-final class DeferredErrorReporter implements ErrorReporter
+final readonly class DeferredErrorReporter implements ErrorReporter
 {
-    /** @var Collection<ReportedError>|null */
-    private ?Collection $errors = null;
-
-    private function __construct(private readonly ContainedErrorReporter $reporter)
+    private function __construct(private PendingErrors $errors)
     {
     }
 
@@ -40,7 +37,9 @@ final class DeferredErrorReporter implements ErrorReporter
      */
     public static function from(ErrorReporter $reporter): DeferredErrorReporter
     {
-        return new DeferredErrorReporter(reporter: ContainedErrorReporter::from(reporter: $reporter));
+        return new DeferredErrorReporter(
+            errors: PendingErrors::forwardedTo(reporter: ContainedErrorReporter::from(reporter: $reporter))
+        );
     }
 
     /**
@@ -53,30 +52,11 @@ final class DeferredErrorReporter implements ErrorReporter
      */
     public function flush(): void
     {
-        $errors = $this->errors;
-
-        if (is_null($errors) || $errors->isEmpty()) {
-            return;
-        }
-
-        $this->errors = Collection::createFromEmpty();
-
-        if (function_exists('fastcgi_finish_request')) {
-            fastcgi_finish_request();
-        }
-
-        $errors->each(fn(ReportedError $error) => $this->reporter->report(error: $error));
+        $this->errors->forward();
     }
 
     public function report(ReportedError $error): void
     {
-        if (is_null($this->errors)) {
-            register_shutdown_function(function (): void {
-                $this->flush();
-                $this->errors = null;
-            });
-        }
-
-        $this->errors = ($this->errors ?? Collection::createFromEmpty())->add($error);
+        $this->errors->keep(error: $error);
     }
 }

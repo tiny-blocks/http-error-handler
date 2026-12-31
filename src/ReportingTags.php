@@ -25,7 +25,6 @@ final class ReportingTags
 {
     public const string ATTRIBUTE_NAME = 'tiny-blocks.error-handler.tags';
 
-    /** @var array<string, string> */
     private array $entries = [];
 
     /**

@@ -7,6 +7,7 @@ namespace TinyBlocks\Http\ErrorHandler;
 use Throwable;
 use TinyBlocks\Http\ErrorHandler\Internal\Mapping\AnyExactClassMatcher;
 use TinyBlocks\Http\ErrorHandler\Internal\Mapping\ExactClassMatcher;
+use TinyBlocks\Http\ErrorHandler\Internal\Mapping\MappingEntries;
 use TinyBlocks\Http\ErrorHandler\Internal\Mapping\SubclassMatcher;
 
 /**
@@ -16,7 +17,7 @@ use TinyBlocks\Http\ErrorHandler\Internal\Mapping\SubclassMatcher;
  */
 final readonly class ExceptionMappingTable
 {
-    private function __construct(private array $entries)
+    private function __construct(private MappingEntries $entries)
     {
     }
 
@@ -27,7 +28,7 @@ final readonly class ExceptionMappingTable
      */
     public static function create(): ExceptionMappingTable
     {
-        return new ExceptionMappingTable(entries: []);
+        return new ExceptionMappingTable(entries: MappingEntries::createFromEmpty());
     }
 
     /**
@@ -55,15 +56,7 @@ final readonly class ExceptionMappingTable
      */
     public function mapTo(Throwable $exception): ?MappedError
     {
-        foreach ($this->entries as $entry) {
-            $mappedError = $entry->resolve($exception);
-
-            if (!is_null($mappedError)) {
-                return $mappedError;
-            }
-        }
-
-        return null;
+        return $this->entries->firstMappedErrorOf(exception: $exception);
     }
 
     /**
@@ -89,10 +82,11 @@ final readonly class ExceptionMappingTable
      *
      * @param MappingEntry $entry The mapping entry to append.
      * @return ExceptionMappingTable The resulting table with the entry added.
+     * @internal
      */
     public function withEntry(MappingEntry $entry): ExceptionMappingTable
     {
-        return new ExceptionMappingTable(entries: [...$this->entries, $entry]);
+        return new ExceptionMappingTable(entries: $this->entries->add($entry));
     }
 
     /**
@@ -106,7 +100,7 @@ final readonly class ExceptionMappingTable
      */
     public function mergedWith(ExceptionMappingTable $other): ExceptionMappingTable
     {
-        return new ExceptionMappingTable(entries: [...$this->entries, ...$other->entries]);
+        return new ExceptionMappingTable(entries: $this->entries->merge(other: $other->entries));
     }
 
     /**

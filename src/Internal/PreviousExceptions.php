@@ -8,7 +8,6 @@ use Generator;
 use Throwable;
 use TinyBlocks\Collection\Collection;
 
-/** @extends Collection<Throwable> */
 final class PreviousExceptions extends Collection
 {
     public static function of(Throwable $exception): PreviousExceptions

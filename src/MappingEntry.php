@@ -16,6 +16,7 @@ interface MappingEntry
      *
      * @param Throwable $exception The exception to resolve.
      * @return MappedError|null The mapped error, or <code>null</code> when this entry does not match.
+     * @throws Throwable If the closure that builds the mapped error throws.
      */
     public function resolve(Throwable $exception): ?MappedError;
 }
